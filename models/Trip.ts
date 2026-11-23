@@ -45,6 +45,8 @@ export interface ITrip extends Document {
   // participant is actually invited to — never the organizer's full itinerary.
   linkedTripId?: mongoose.Types.ObjectId;
   overlapNotifiedKeys: string[];
+  freeWindows: { start: Date; end: Date }[];
+  mutualNotifiedKeys: string[];
 }
 
 const TripSchema = new Schema<ITrip>({
@@ -70,6 +72,16 @@ const TripSchema = new Schema<ITrip>({
   // Overlap alerts already sent for this trip, as "<otherUserId>:<city>" (server.ts,
   // notifyTripOverlaps / lib/presence-overlap.ts) — one alert per pair per trip and city.
   overlapNotifiedKeys: { type: [String], default: [] },
+  // When the owner is free on this trip — start/end only, coarsened to 15 minutes, never what
+  // fills the rest of the day. Uploaded by the app (hooks/useFreeWindowSharing.ts) only while
+  // the owner shares free time with at least one circle (User.freeTimeSharedCircles), cleared
+  // when they stop. Read by GET /api/friends-nearby for "both free" (lib/window-overlap.ts).
+  freeWindows: {
+    type: [{ _id: false, start: { type: Date, required: true }, end: { type: Date, required: true } }],
+    default: []
+  },
+  // Mutual-window pushes already sent to this trip's owner, as "<otherUserId>:<window start>".
+  mutualNotifiedKeys: { type: [String], default: [] },
   // Events (created or imported) live in their own collection, queried by trip_id — see
   // models/Event.ts. They used to be embedded here, but an embedded array can't be queried
   // from the invited participant's side ("events I'm invited to") without scanning every

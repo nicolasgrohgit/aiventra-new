@@ -42,8 +42,12 @@ import { deleteRevenueCatCustomer } from './lib/revenuecat-customer';
 import QuotaCarryover from './models/QuotaCarryover';
 import { parseFeedbackKind, sanitizeFeedbackContext } from './lib/feedback';
 import {
-  findTripOverlaps, overlapMessage, overlapNotificationKey, visiblePresence, type PresenceTrip, type PresenceUser
+  findTripOverlaps, overlapMessage, overlapNotificationKey, sharesWith, visiblePresence, type PresenceTrip, type PresenceUser
 } from './lib/presence-overlap';
+import {
+  freeTimeVisibleBetween, intersectWindows, minutesOf, parseFreeWindowsPayload, serializeWindows, windowKey,
+  MUTUAL_PUSH_MIN_MINUTES, type TimeWindow
+} from './lib/window-overlap';
 
 dotenv.config({ quiet: true });
 
@@ -456,7 +460,7 @@ app.get('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
 // POST /api/trips / PUT /api/trips/:id above.
 const USER_UPDATABLE_FIELDS = [
   'firstName', 'lastName', 'email', 'name', 'dob', 'homebase',
-  'homebaseSharedCircles', 'avatarUrl', 'preferences'
+  'homebaseSharedCircles', 'freeTimeSharedCircles', 'avatarUrl', 'preferences'
 ] as const;
 
 app.put('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.Response) => {
@@ -477,6 +481,11 @@ app.put('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
     );
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
+    }
+    // Stopped sharing free time with everyone: drop the stored windows rather than just hiding
+    // them, so nothing about when they're free stays on the server.
+    if (Array.isArray(req.body.freeTimeSharedCircles) && req.body.freeTimeSharedCircles.length === 0) {
+      await Trip.updateMany({ user_id: req.userId }, { $set: { freeWindows: [], mutualNotifiedKeys: [] } });
     }
     res.json(user);
   } catch (error: any) {
@@ -909,6 +918,132 @@ async function notifyTripOverlaps(tripDoc: any, log: any) {
   }
 }
 
+function windowsOf(trip: any): TimeWindow[] {
+  return (trip?.freeWindows || []).map((w: any) => ({ start: new Date(w.start), end: new Date(w.end) }));
+}
+
+// Circles each of `ids` filed the given user under (their Contact rows pointing at the user).
+async function circlesTheyPutMeIn(myId: string, ids: string[]) {
+  const rows = await Contact.find({ contact_user_id: myId, owner_user_id: { $in: ids } }).select('owner_user_id circle_tags');
+  const m = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const id = r.owner_user_id.toString();
+    if (!m.has(id)) m.set(id, new Set());
+    for (const t of r.circle_tags || []) m.get(id)!.add(t);
+  }
+  return m;
+}
+
+// Circles the given user filed each of `ids` under (the user's own Contact rows).
+async function circlesIPutThemIn(myId: string, ids: string[]) {
+  const rows = await Contact.find({ owner_user_id: myId, contact_user_id: { $in: ids } }).select('contact_user_id circle_tags');
+  const m = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const id = r.contact_user_id!.toString();
+    if (!m.has(id)) m.set(id, new Set());
+    for (const t of r.circle_tags || []) m.get(id)!.add(t);
+  }
+  return m;
+}
+
+// The app's free windows for one trip (start/end only; lib/window-overlap.ts coarsens them to
+// 15 minutes). Refused unless the owner shares free time with someone — there's no reason to
+// hold the data otherwise.
+app.put('/api/trips/:id/free-windows', authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const [trip, me] = await Promise.all([
+      Trip.findOne({ _id: req.params.id, user_id: req.userId }),
+      User.findById(req.userId).select('freeTimeSharedCircles')
+    ]);
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+    if (!me?.freeTimeSharedCircles?.length) {
+      return res.status(409).json({ error: 'FREE_TIME_SHARING_OFF' });
+    }
+    const windows = parseFreeWindowsPayload(req.body?.windows, trip.start_date, trip.end_date);
+    if (!windows) return res.status(400).json({ error: 'windows must be an array of { start, end } ISO strings' });
+    trip.freeWindows = windows as any;
+    await trip.save();
+    res.json({ freeWindows: serializeWindows(windows) });
+    void notifyMutualWindows(trip, req.log);
+  } catch (error: any) {
+    reportError(error, req, 'update free windows failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Push "You and Sam are both free Thu 19:00–21:00 in Lisbon" when an upload creates a mutual
+// window of 90+ minutes. Each recipient only hears about someone whose trip there they can
+// already see (sharer-driven, like overlap alerts), and only when both share free time with
+// each other. Free plan: told a window exists, without the times. One push per pair per window
+// (Trip.mutualNotifiedKeys on the recipient's trip). Best-effort.
+async function notifyMutualWindows(tripDoc: any, log: any) {
+  try {
+    const trip = toPresenceTrip(tripDoc);
+    const mine = windowsOf(tripDoc);
+    if (mine.length === 0 || trip.end.getTime() < Date.now()) return;
+    const cityRegex = { $regex: escapeRegExp(cityNeedle(trip.destination)), $options: 'i' };
+    const theirTrips = await Trip.find({
+      user_id: { $ne: trip.userId }, destination: cityRegex, 'freeWindows.0': { $exists: true },
+      start_date: { $lte: trip.end }, end_date: { $gte: trip.start }
+    });
+    if (theirTrips.length === 0) return;
+    const otherIds = Array.from(new Set(theirTrips.map((t: any) => t.user_id.toString())));
+    const [owner, others, theyPutOwnerIn, ownerPutThemIn] = await Promise.all([
+      User.findById(trip.userId).select('full_name email expoPushToken freeTimeSharedCircles subscription'),
+      User.find({ _id: { $in: otherIds } }).select('full_name email expoPushToken freeTimeSharedCircles subscription'),
+      circlesTheyPutMeIn(trip.userId, otherIds),
+      circlesIPutThemIn(trip.userId, otherIds)
+    ]);
+    if (!owner) return;
+    const othersById = new Map(others.map((u: any) => [u._id.toString(), u]));
+    let pushes = 0;
+    for (const theirTrip of theirTrips) {
+      const otherId = theirTrip.user_id.toString();
+      const other: any = othersById.get(otherId);
+      if (!other) continue;
+      if (!freeTimeVisibleBetween(owner.freeTimeSharedCircles, ownerPutThemIn.get(otherId), other.freeTimeSharedCircles, theyPutOwnerIn.get(otherId))) continue;
+      const mutual = intersectWindows(mine, windowsOf(theirTrip)).filter(w => minutesOf(w) >= MUTUAL_PUSH_MIN_MINUTES && w.end.getTime() > Date.now());
+      if (mutual.length === 0) continue;
+      const first = mutual[0];
+      const place = cityNeedle(trip.destination);
+      const sides = [
+        // The owner hears about the other person only if that person's trip is shared with them.
+        { recipient: owner, recipientTrip: tripDoc, about: other, aboutId: otherId,
+          visible: sharesWith(theirTrip.sharedWithCircles, theyPutOwnerIn.get(otherId)), tz: tripDoc.timezone },
+        { recipient: other, recipientTrip: theirTrip, about: owner, aboutId: trip.userId,
+          visible: sharesWith(tripDoc.sharedWithCircles, ownerPutThemIn.get(otherId)), tz: theirTrip.timezone }
+      ];
+      for (const side of sides) {
+        if (!side.visible) continue;
+        const key = windowKey(side.aboutId, first);
+        if ((side.recipientTrip.mutualNotifiedKeys || []).includes(key)) continue;
+        await Trip.updateOne({ _id: side.recipientTrip._id }, { $addToSet: { mutualNotifiedKeys: key } });
+        if (!side.recipient.expoPushToken) continue;
+        const name = side.about.full_name || side.about.email;
+        const body = isPremiumEntitled(side.recipient)
+          ? `You and ${name} are both free ${formatWindow(first, side.tz)} in ${place}.`
+          : `You and ${name} have free time in common in ${place}. Open the trip to plan something.`;
+        await sendPushNotification(side.recipient.expoPushToken, `Free at the same time as ${name}`, body, {
+          type: 'mutual_window', tripId: side.recipientTrip._id.toString(), friendUserId: side.aboutId
+        });
+        pushes++;
+      }
+    }
+    if (pushes > 0) log.info({ event: 'mutual_windows_notified', tripId: trip.id, pushes }, 'mutual window alerts');
+  } catch (err) {
+    log.warn({ err }, 'mutual window alerts failed');
+  }
+}
+
+function formatWindow(w: TimeWindow, tz?: string | null): string {
+  const zone = tz || 'UTC';
+  const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => {
+    try { return new Intl.DateTimeFormat('en-GB', { timeZone: zone, ...o }).format(d); }
+    catch { return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...o }).format(d); }
+  };
+  return `${fmt(w.start, { weekday: 'short' })} ${fmt(w.start, { hour: '2-digit', minute: '2-digit', hour12: false })}–${fmt(w.end, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+}
+
 // Friend discovery for trip planning — sharer-driven, not symmetric: whether I can see
 // someone's shared presence depends on THEIR contact list (do they have a Contact pointing
 // at me, tagged with a circle they've shared that presence with), never on how I've
@@ -963,14 +1098,38 @@ app.get('/api/friends-nearby', authenticate, async (req: AuthedRequest, res: exp
     const ownerIds = new Set([...homebaseUsers.map((u: any) => u._id.toString()), ...presenceTrips.map(t => t.userId)]);
     const owners = await User.find({ _id: { $in: Array.from(ownerIds) } });
 
+    // Mutual free windows (D3): only between people who share free time with each other, and
+    // only against trips of theirs I can already see here. Free plan: the count; Premium: the times.
+    const myTripFilter: any = { user_id: req.userId, destination: cityRegex, 'freeWindows.0': { $exists: true } };
+    if (range) {
+      myTripFilter.start_date = { $lte: range.end };
+      myTripFilter.end_date = { $gte: range.start };
+    }
+    const [me, myTrips, iPutThemIn] = await Promise.all([
+      User.findById(req.userId).select('freeTimeSharedCircles subscription'),
+      Trip.find(myTripFilter).select('freeWindows'),
+      circlesIPutThemIn(req.userId as string, Array.from(ownerIds))
+    ]);
+    const myWindows = myTrips.flatMap(windowsOf);
+    const tripDocById = new Map(tripDocs.map((t: any) => [t._id.toString(), t]));
+    const viewerIsPremium = isPremiumEntitled(me);
+
     const results = new Map<string, any>();
     for (const u of owners) {
       const id = u._id.toString();
-      const matches = visiblePresence(toPresenceUser(u), presenceTrips, city, circlesByOwner.get(id), range)
-        .map(m => m.type === 'visiting' ? { type: m.type, startDate: m.startDate, endDate: m.endDate } : m);
-      if (matches.length > 0) {
-        results.set(id, { userId: id, name: u.full_name || u.email, avatarUrl: u.avatar_url, matches });
+      const visible = visiblePresence(toPresenceUser(u), presenceTrips, city, circlesByOwner.get(id), range);
+      const matches = visible.map(m => m.type === 'visiting' ? { type: m.type, startDate: m.startDate, endDate: m.endDate } : m);
+      if (matches.length === 0) continue;
+      const entry: any = { userId: id, name: u.full_name || u.email, avatarUrl: u.avatar_url, matches };
+      if (myWindows.length > 0 && freeTimeVisibleBetween(me?.freeTimeSharedCircles, iPutThemIn.get(id), u.freeTimeSharedCircles, circlesByOwner.get(id))) {
+        const theirWindows = visible.flatMap(m => m.type === 'visiting' ? windowsOf(tripDocById.get(m.tripId)) : []);
+        const mutual = intersectWindows(myWindows, theirWindows).filter(w => w.end.getTime() > Date.now());
+        if (mutual.length > 0) {
+          entry.mutualWindowCount = mutual.length;
+          if (viewerIsPremium) entry.mutualWindows = serializeWindows(mutual);
+        }
       }
+      results.set(id, entry);
     }
 
     res.json(Array.from(results.values()));

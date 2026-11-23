@@ -72,6 +72,7 @@ export default function ProfileScreen() {
   // Trip.sharedWithCircles (trips.tsx) for the parallel, date-bound "I'm traveling there"
   // signal — these are deliberately separate since one is tied to a trip and one isn't.
   const [homebaseSharedCircles, setHomebaseSharedCircles] = useState<string[]>(user?.homebaseSharedCircles || []);
+  const [freeTimeSharedCircles, setFreeTimeSharedCircles] = useState<string[]>(user?.freeTimeSharedCircles || []);
 
   // City autocomplete/validation — catches typos before they silently fall through to
   // lib/recommendations.ts's fake "Local {typo} Cafe" placeholder content.
@@ -150,6 +151,16 @@ export default function ProfileScreen() {
       : [...homebaseSharedCircles, circle];
     setHomebaseSharedCircles(next);
     updateUser({ homebaseSharedCircles: next });
+  };
+
+  // Same instant-save as above. Turning the last circle off makes the server delete the free
+  // windows it holds (PUT /api/users/:id), not just hide them.
+  const toggleFreeTimeCircle = (circle: string) => {
+    const next = freeTimeSharedCircles.includes(circle)
+      ? freeTimeSharedCircles.filter(c => c !== circle)
+      : [...freeTimeSharedCircles, circle];
+    setFreeTimeSharedCircles(next);
+    updateUser({ freeTimeSharedCircles: next });
   };
 
   // Shared by both the camera and library sources: crops+resizes+compresses whatever the
@@ -381,6 +392,13 @@ export default function ProfileScreen() {
              helperText="Lets people in these circles see you live here when they're planning a trip there. Private by default — nothing is shared until you pick a circle."
              selected={homebaseSharedCircles}
              onToggle={toggleHomebaseCircle}
+           />
+
+           <CircleShareSelector
+             label="Share When I'm Free With"
+             helperText="On a trip, people in these circles who share theirs with you too can see when you're both free in the same city — the times only, never what's in your calendar."
+             selected={freeTimeSharedCircles}
+             onToggle={toggleFreeTimeCircle}
            />
 
            <Text style={styles.inputLabel}>Date of Birth</Text>

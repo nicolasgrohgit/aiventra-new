@@ -1,6 +1,7 @@
 // Where tapping a notification takes the user — pure, so it's testable without expo-router
 // (lib/notification-routes.test.ts). hooks/useNotificationRouting.ts feeds it the `data` of
-// the tapped notification: server pushes (friend_request, event_invite, trip_overlap — see
+// the tapped notification: server pushes (friend_request, event_invite, trip_overlap,
+// mutual_window — see
 // server.ts) and the device-local free-window nudges (slot_nudge — lib/slot-nudges.ts).
 
 export interface NotificationRoute {
@@ -17,7 +18,8 @@ export function routeForNotification(data: unknown): NotificationRoute | null {
     case 'friend_request':
       return { pathname: '/(tabs)/social' };
     case 'event_invite':
-    case 'trip_overlap': {
+    case 'trip_overlap':
+    case 'mutual_window': {
       const tripId = str(d.tripId);
       // A local friend (no trip of their own there) — the Circles tab is where they are.
       if (!tripId) return { pathname: '/(tabs)/social' };

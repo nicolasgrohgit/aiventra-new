@@ -47,7 +47,7 @@ For every row: **Shared: No.**
 | Personal info → Other info | Yes | No | Optional | App functionality | Date of birth (`User.dob`) |
 | Financial info → Purchase history | Yes | No | Optional | App functionality | `User.subscription` (tier, status, product id, period end) written by the RevenueCat webhook |
 | Photos and videos → Photos | Yes | No | Optional | App functionality | Profile picture (`User.avatar_url`) — only the one image the user picks |
-| Calendar → Calendar events | Yes | No | Optional | App functionality | Device-calendar events that fall inside a trip's dates (`importTripEvents` → `Event`) |
+| Calendar → Calendar events | Yes | No | Optional | App functionality | Device-calendar events that fall inside a trip's dates (`importTripEvents` → `Event`); when the user shares free time, the start/end of free windows per trip, coarsened to 15 min (`Trip.freeWindows`) |
 | Contacts → Contacts | Yes | No | Optional | App functionality | Contacts the user adds by hand (`Contact`: name, email, circle) and friend requests. The app does **not** read the phone's address book. |
 | App activity → App interactions | Yes | No | Required | App functionality | `User.lastAppAccess`, monthly trip-creation count (`TripCreationEvent`, enforces the free plan's limit) |
 | App activity → Other user-generated content | Yes | No | Optional | App functionality, Personalization | Trips, events, preferences (budget, cuisines, activities, dietary limits), feedback and problem reports (`Suggestion`) |

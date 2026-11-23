@@ -32,6 +32,7 @@ export interface IUser extends Document {
   // direct property access in GET /api/friends-nearby — this project was already burned once
   // by an undeclared field that stored fine but returned undefined on direct access.
   homebaseSharedCircles: string[];
+  freeTimeSharedCircles: string[];
   // Expo push token for this user's current device, registered client-side via
   // lib/push-token.ts (expo-notifications) and stored through the dedicated
   // POST /api/users/me/push-token endpoint below — deliberately not folded into the general
@@ -102,6 +103,10 @@ const UserSchema = new Schema<IUser>({
     slotNudges: { type: Boolean },
   },
   homebaseSharedCircles: { type: [String], default: [] },
+  // Circles allowed to see *when* this user is free on a trip (mutual free windows,
+  // docs/differentiation-plan.md D3). Separate from, and more sensitive than, where they are —
+  // so empty (off) by default, and both people must share with each other to see anything.
+  freeTimeSharedCircles: { type: [String], default: [] },
   expoPushToken: { type: String },
   encryptedDataKey: { type: String },
   lastAppAccess: { type: Date },

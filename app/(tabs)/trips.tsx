@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StyleSheet, View, Text, Platform, ScrollView, RefreshControl, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, Image, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { DateTime } from 'luxon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { useAuth } from '@/hooks/useAuth';
@@ -33,7 +34,18 @@ interface NearbyFriend {
   name: string;
   avatarUrl?: string;
   matches: { type: 'lives_here' | 'visiting'; startDate?: string; endDate?: string }[];
+  // Mutual free windows (GET /api/friends-nearby): the count for everyone who shares free time
+  // with each other, the times only for Premium.
+  mutualWindowCount?: number;
+  mutualWindows?: { start: string; end: string }[];
 }
+
+// "Thu 19:00–21:00" in the trip's own timezone.
+const formatMutualWindow = (w: { start: string; end: string }, timezone: string) => {
+  const s = DateTime.fromISO(w.start).setZone(timezone);
+  const e = DateTime.fromISO(w.end).setZone(timezone);
+  return `${s.toFormat('ccc HH:mm')}–${e.toFormat('HH:mm')}`;
+};
 
 const DURATION_OPTIONS = [60, 90, 120, 180];
 
@@ -200,6 +212,7 @@ export default function TripsScreen() {
   // A tapped trip notification (overlap alert, event invite — lib/notification-routes.ts)
   // lands here with ?focusTripId=…: un-collapse that card and scroll to it once it's laid out.
   const { focusTripId } = useLocalSearchParams<{ focusTripId?: string }>();
+  const router = useRouter();
   const scrollRef = useRef<ScrollView>(null);
   const tripCardY = useRef<Record<string, number>>({});
   const [pendingFocusTripId, setPendingFocusTripId] = useState<string | null>(null);
@@ -918,12 +931,13 @@ export default function TripsScreen() {
     }
   };
 
-  const openProposeModal = (tripId: string, preselectContactId?: string) => {
+  const openProposeModal = (tripId: string, preselectContactId?: string, prefill?: { start: Date; durationMinutes: number }) => {
     setProposeTripId(tripId);
     setProposeTitle('');
-    setProposeDate(new Date());
-    setProposeTime(new Date());
-    setProposeDuration(90);
+    setProposeDate(prefill ? new Date(prefill.start) : new Date());
+    setProposeTime(prefill ? new Date(prefill.start) : new Date());
+    // The closest duration option that fits inside the window (a mutual window is a hard limit).
+    setProposeDuration(prefill ? ([...DURATION_OPTIONS].reverse().find(d => d <= prefill.durationMinutes) ?? DURATION_OPTIONS[0]) : 90);
     setProposeMode(preselectContactId ? 'invite' : 'me-time');
     setProposeContactId(preselectContactId || null);
     setProposeStep('form');
@@ -950,6 +964,25 @@ export default function TripsScreen() {
       return;
     }
     openProposeModal(tripId, existingContact.id);
+  };
+
+  // "Both free Thu 19:00–21:00" (D3): Premium → Propose an Event with the friend invited and
+  // the window's start/length filled in, which then runs the usual joint recommendations.
+  // Free plan → the Subscription screen, since only the existence of a window is shown.
+  const handleTapMutualWindow = (tripId: string, friend: NearbyFriend) => {
+    const first = friend.mutualWindows?.[0];
+    if (!first) {
+      router.push('/subscription' as any);
+      return;
+    }
+    const existingContact = contacts.find((c: any) => c.contact_user_id === friend.userId);
+    if (!existingContact) {
+      handleTapNearbyFriend(tripId, friend);
+      return;
+    }
+    const start = new Date(first.start);
+    const durationMinutes = Math.round((new Date(first.end).getTime() - start.getTime()) / 60000);
+    openProposeModal(tripId, existingContact.id, { start, durationMinutes });
   };
 
   const closeProposeModal = () => setProposeTripId(null);
@@ -1256,6 +1289,15 @@ export default function TripsScreen() {
                            >
                              <Text style={styles.nearbyBubbleText}>{friend.name}</Text>
                              <Text style={styles.nearbyBubbleSub}>{livesHere ? 'lives here' : 'visiting'}</Text>
+                             {(friend.mutualWindowCount || 0) > 0 && (
+                               <TouchableOpacity onPress={() => handleTapMutualWindow(trip.id, friend)} hitSlop={6}>
+                                 <Text style={styles.mutualWindowText}>
+                                   {friend.mutualWindows?.length
+                                     ? `Both free ${formatMutualWindow(friend.mutualWindows[0], trip.timezone)}`
+                                     : 'Both free · see when with Premium'}
+                                 </Text>
+                               </TouchableOpacity>
+                             )}
                            </TouchableOpacity>
                          );
                        })}
@@ -2023,6 +2065,7 @@ const styles = StyleSheet.create({
   nearbyBubbleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   nearbyBubble: { backgroundColor: 'rgba(16, 185, 129, 0.12)', borderWidth: 1, borderColor: '#10B981', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 },
   nearbyBubbleText: { color: '#10B981', fontWeight: '800', fontSize: 13 },
+  mutualWindowText: { color: '#FBBF24', fontSize: 11, fontWeight: '700', marginTop: 4 },
   nearbyBubbleSub: { color: '#6EE7B7', fontSize: 10, marginTop: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
 
   timelineContainer: { backgroundColor: '#1E293B', borderRadius: 20, padding: 20, marginBottom: 24, borderWidth: 1, borderColor: '#334155' },

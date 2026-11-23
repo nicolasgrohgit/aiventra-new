@@ -25,6 +25,18 @@ this is still pre-release/beta.
   `hooks/useSlotNudges.ts` for the next 3 days, refreshed on every foreground — no server cron,
   works offline. Rules in the pure `lib/slot-nudges.ts`. Profile → **Free-time reminders**
   switch (`preferences.slotNudges`, on unless turned off).
+- **Mutual free windows (D3).** Opt-in per circle (Profile → "Share When I'm Free With",
+  `User.freeTimeSharedCircles`, empty by default). While on, the app uploads only the start/end
+  of each free window per trip (`PUT /api/trips/:id/free-windows`, coarsened inward to 15 min —
+  never titles or busy detail; `hooks/useFreeWindowSharing.ts`), and turning the last circle off
+  deletes them server-side. `GET /api/friends-nearby` adds `mutualWindowCount` (and, for Premium,
+  `mutualWindows`) per friend — only between two people who share free time with each other,
+  against trips of theirs already visible there. The trip card's "Friends nearby" bubble shows
+  "Both free Thu 19:00–21:00"; tapping it opens Propose an Event with the friend invited and the
+  window prefilled (free plan: "see when with Premium" → Subscription). A new mutual window of
+  90+ minutes pushes both sides once (`Trip.mutualNotifiedKeys`), each only about a person whose
+  trip they can see. Pure logic in `lib/window-overlap.ts`. Privacy policy and Data safety notes
+  updated.
 ### Fixed
 - **Account deletion gaps** found after the first pass:
   - A deleted account's existing sessions stopped working only when the 30-day token expired.

@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { useNotificationRouting } from '@/hooks/useNotificationRouting';
 import { useSlotNudges } from '@/hooks/useSlotNudges';
+import { useFreeWindowSharing } from '@/hooks/useFreeWindowSharing';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
@@ -62,6 +63,7 @@ function InitialLayout() {
 
   useNotificationRouting(isReady && !!user && hasCompletedOnboarding);
   useSlotNudges();
+  useFreeWindowSharing();
 
   return (
     <Stack>
