@@ -37,6 +37,16 @@ this is still pre-release/beta.
   90+ minutes pushes both sides once (`Trip.mutualNotifiedKeys`), each only about a person whose
   trip they can see. Pure logic in `lib/window-overlap.ts`. Privacy policy and Data safety notes
   updated.
+- **"Say it" box (D4)** on Smart Suggestions: type "cheap sushi near the hotel" and the
+  suggestions re-run with those filters (shown as "Food · Japanese · Street Food · within
+  1.5km", with Clear). `POST /api/recommendations/interpret` `{ text }` → `{ tags, category,
+  maxDistanceKm }` via `lib/vibe-interpreter.ts`: a keyword/synonym matcher over the app's own
+  taxonomy (always on), and Claude Haiku 5.5 when `ANTHROPIC_API_KEY` is set — schema-constrained
+  to that taxonomy, low effort, 8 s timeout, falling back to keywords on any failure or refusal.
+  Venues always come from the `Place` collection; the model never names one. Free plan: 10 a day
+  (`User.vibeDay`/`vibeCount`, a count only); Premium unlimited. The text is not stored or logged.
+  `POST /api/recommendations` accepts `categoryOverride` (`Restaurant`/`Activity`). New dependency
+  `@anthropic-ai/sdk` (server only).
 ### Fixed
 - **Account deletion gaps** found after the first pass:
   - A deleted account's existing sessions stopped working only when the 30-day token expired.

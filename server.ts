@@ -48,6 +48,7 @@ import {
   freeTimeVisibleBetween, intersectWindows, minutesOf, parseFreeWindowsPayload, serializeWindows, windowKey,
   MUTUAL_PUSH_MIN_MINUTES, type TimeWindow
 } from './lib/window-overlap';
+import { interpretVibe, normalizeVibeText, vibeDayKey, VIBE_FREE_DAILY_LIMIT } from './lib/vibe-interpreter';
 
 dotenv.config({ quiet: true });
 
@@ -1623,9 +1624,52 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
 // old client-side lib/recommendations.ts path that ran against a static mock array with
 // Math.random()-based scoring. No privacy concern here (it's the caller's own preferences),
 // so this just scores against one tag set instead of aggregating across participants.
+// "Say it" box (docs/differentiation-plan.md, D4): free text → { tags, category, maxDistanceKm }
+// for the client to pass straight back to POST /api/recommendations (tagOverride,
+// categoryOverride, maxDistanceKm). lib/vibe-interpreter.ts: keyword matcher, plus Claude when
+// ANTHROPIC_API_KEY is set. Free plan: 10 a day (UTC); Premium unlimited. The text is neither
+// stored nor logged.
+app.post('/api/recommendations/interpret', authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const text = normalizeVibeText(req.body?.text);
+    if (!text) return res.status(400).json({ error: 'text is required (1-200 characters)' });
+    const user = await User.findById(req.userId).select('subscription vibeDay vibeCount');
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    let remaining: number | null = null;
+    if (!isPremiumEntitled(user)) {
+      const day = vibeDayKey();
+      const sameDay = await User.updateOne(
+        { _id: req.userId, vibeDay: day, vibeCount: { $lt: VIBE_FREE_DAILY_LIMIT } },
+        { $inc: { vibeCount: 1 } }
+      );
+      let used: number;
+      if (sameDay.modifiedCount === 1) {
+        used = (user.vibeDay === day ? user.vibeCount || 0 : 0) + 1;
+      } else {
+        const newDay = await User.updateOne({ _id: req.userId, vibeDay: { $ne: day } }, { $set: { vibeDay: day, vibeCount: 1 } });
+        if (newDay.modifiedCount !== 1) {
+          return res.status(429).json({ error: 'VIBE_LIMIT_REACHED', limit: VIBE_FREE_DAILY_LIMIT });
+        }
+        used = 1;
+      }
+      remaining = Math.max(0, VIBE_FREE_DAILY_LIMIT - used);
+    }
+
+    const result = await interpretVibe(text, {
+      onClaudeError: (err) => req.log.warn({ err: { name: (err as any)?.name, status: (err as any)?.status } }, 'vibe interpretation fell back to keywords')
+    });
+    req.log.info({ event: 'vibe_interpreted', source: result.source, tagCount: result.tags.length }, 'vibe interpreted');
+    res.json({ ...result, remaining });
+  } catch (error: any) {
+    reportError(error, req, 'vibe interpretation failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 app.post('/api/recommendations', authenticate, async (req: AuthedRequest, res: express.Response) => {
   try {
-    const { city, durationMinutes, startTimeIso, timezone, maxDistanceKm, tagOverride, tripId, anchorLat, anchorLng } = req.body;
+    const { city, durationMinutes, startTimeIso, timezone, maxDistanceKm, tagOverride, categoryOverride, tripId, anchorLat, anchorLng } = req.body;
     if (!city || !durationMinutes || !startTimeIso) {
       return res.status(400).json({ error: 'city, durationMinutes, and startTimeIso are required' });
     }
@@ -1642,7 +1686,11 @@ app.post('/api/recommendations', authenticate, async (req: AuthedRequest, res: e
     await ensurePlacesForCity(city).catch((err) => req.log.warn({ err }, 'places population failed'));
 
     const zone = timezone || guessTimezoneForCity(city);
-    const mealWindow = isMealWindow(new Date(startTimeIso), zone, user.preferences);
+    // categoryOverride comes from the "say it" box (POST /api/recommendations/interpret):
+    // "dinner with a view" is a restaurant search even at 15:00.
+    const mealWindow = categoryOverride === 'Restaurant' ? true
+      : categoryOverride === 'Activity' ? false
+      : isMealWindow(new Date(startTimeIso), zone, user.preferences);
     // tagOverride lets the "Refine Your Search" flow (trips.tsx) score against a specific set
     // of tags the user picks in the moment ("just show me Museums") instead of always falling
     // back to their saved preference profile — same $setIntersection scoring either way.

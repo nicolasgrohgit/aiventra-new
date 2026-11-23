@@ -40,7 +40,15 @@ interface EventsContextType {
     // an explicit override anchor (the Home tab's live device location, no trip involved) —
     // takes priority over tripId when both would somehow be given.
     maxDistanceKm?: number; tagOverride?: string[]; tripId?: string; anchorLat?: number; anchorLng?: number;
+    // From the "say it" box (interpretVibe below): forces a restaurant or activity search.
+    categoryOverride?: 'Restaurant' | 'Activity';
   }) => Promise<any[]>;
+  // "Say it" box: free text → filters for getRecommendations (POST /api/recommendations/interpret).
+  // `limited` when the free plan's 10 a day are used up.
+  interpretVibe: (text: string) => Promise<
+    | { ok: true; tags: string[]; category: 'Restaurant' | 'Activity' | null; maxDistanceKm: number | null; remaining: number | null }
+    | { ok: false; limited: boolean }
+  >;
   // Circle-scoped, sharer-driven friend discovery for trip planning — see the privacy model
   // documented on GET /api/friends-nearby in server.ts. Swallows errors to [] rather than
   // throwing, since this is a "nice to notice" discovery layer, not a blocking action.
@@ -69,6 +77,7 @@ const EventsContext = createContext<EventsContextType>({
   deleteEvent: notReady,
   getJointRecommendations: notReady,
   getRecommendations: notReady,
+  interpretVibe: notReady,
   getFriendsNearby: async () => [],
   getCityPhoto: async () => null,
   getPlaceById: async () => null
@@ -162,6 +171,21 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
     return res.json();
   };
 
+  const interpretVibe = async (text: string) => {
+    try {
+      const res = await apiFetch(`${API_URL}/api/recommendations/interpret`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (res.status === 429) return { ok: false as const, limited: true };
+      if (!res.ok) return { ok: false as const, limited: false };
+      return { ok: true as const, ...(await res.json()) };
+    } catch {
+      return { ok: false as const, limited: false };
+    }
+  };
+
   const getFriendsNearby = async (params: { city: string; startDate?: string; endDate?: string }) => {
     try {
       const query = new URLSearchParams({ city: params.city });
@@ -211,6 +235,7 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
       deleteEvent,
       getJointRecommendations,
       getRecommendations,
+      interpretVibe,
       getFriendsNearby,
       getCityPhoto,
       getPlaceById

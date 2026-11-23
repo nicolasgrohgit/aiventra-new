@@ -33,6 +33,8 @@ export interface IUser extends Document {
   // by an undeclared field that stored fine but returned undefined on direct access.
   homebaseSharedCircles: string[];
   freeTimeSharedCircles: string[];
+  vibeDay?: string;
+  vibeCount?: number;
   // Expo push token for this user's current device, registered client-side via
   // lib/push-token.ts (expo-notifications) and stored through the dedicated
   // POST /api/users/me/push-token endpoint below — deliberately not folded into the general
@@ -107,6 +109,10 @@ const UserSchema = new Schema<IUser>({
   // docs/differentiation-plan.md D3). Separate from, and more sensitive than, where they are —
   // so empty (off) by default, and both people must share with each other to see anything.
   freeTimeSharedCircles: { type: [String], default: [] },
+  // "Say it" box usage for the free plan's daily limit (POST /api/recommendations/interpret):
+  // the UTC day and how many interpretations that day. A count only — the text is never stored.
+  vibeDay: { type: String },
+  vibeCount: { type: Number, default: 0 },
   expoPushToken: { type: String },
   encryptedDataKey: { type: String },
   lastAppAccess: { type: Date },
