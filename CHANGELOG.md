@@ -47,6 +47,17 @@ this is still pre-release/beta.
   (`User.vibeDay`/`vibeCount`, a count only); Premium unlimited. The text is not stored or logged.
   `POST /api/recommendations` accepts `categoryOverride` (`Restaurant`/`Activity`). New dependency
   `@anthropic-ai/sdk` (server only).
+- **Paste a booking confirmation (D5).** "📋 Paste a booking confirmation" at the top of Plan a
+  New Trip: paste a flight or hotel confirmation and the form fills in destination, dates and
+  hotel for review — nothing is created until Save. `lib/confirmation-parser.ts` runs on the
+  phone (works offline): known IATA codes for the destination (first code = origin), check-in /
+  check-out lines or the earliest/latest date, hotel name; slash dates are skipped as ambiguous.
+  Only text with no recognisable destination goes to `POST /api/trips/parse-confirmation`, which
+  re-runs the parser and then asks Claude Haiku 5.5 when `ANTHROPIC_API_KEY` is set
+  (`lib/confirmation-interpreter.ts`, schema-constrained, dates re-validated). The text is not
+  stored or logged. The Android share target from the plan is **not** done: it needs a native
+  intent-filter module and a new build — left for a separate go.
+- Privacy policy: Anthropic listed as a processor for "say it" text and pasted confirmations.
 ### Fixed
 - **Account deletion gaps** found after the first pass:
   - A deleted account's existing sessions stopped working only when the 30-day token expired.

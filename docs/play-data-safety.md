@@ -51,6 +51,7 @@ For every row: **Shared: No.**
 | Contacts → Contacts | Yes | No | Optional | App functionality | Contacts the user adds by hand (`Contact`: name, email, circle) and friend requests. The app does **not** read the phone's address book. |
 | App activity → App interactions | Yes | No | Required | App functionality | `User.lastAppAccess`, monthly trip-creation count (`TripCreationEvent`, enforces the free plan's limit) |
 | App activity → Other user-generated content | Yes | No | Optional | App functionality, Personalization | Trips, events, preferences (budget, cuisines, activities, dietary limits), feedback and problem reports (`Suggestion`) |
+| App activity → Other user-generated content (ephemeral) | Yes | **Yes** | Optional | App functionality | "Say it" text (`POST /api/recommendations/interpret`) and pasted booking confirmations (`POST /api/trips/parse-confirmation`): processed in the request, sent to Anthropic only when `ANTHROPIC_API_KEY` is set, never stored or logged. Play's form takes one answer per type: answer Ephemeral **No** for the row above, which covers stored content. |
 | Device or other IDs → Device or other IDs | Yes | No | Optional | App functionality | Push notification token (`User.expoPushToken`) |
 
 Everything not in the table: **No** — Address, Phone number, Race and ethnicity, Political or

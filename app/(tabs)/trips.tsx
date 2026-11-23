@@ -3,6 +3,8 @@ import { StyleSheet, View, Text, Platform, ScrollView, RefreshControl, Touchable
 import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { DateTime } from 'luxon';
+import { apiFetch, API_URL } from '@/lib/api-client';
+import { isCompleteParse, normalizeConfirmationText, parseConfirmation } from '@/lib/confirmation-parser';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { useAuth } from '@/hooks/useAuth';
@@ -411,11 +413,11 @@ export default function TripsScreen() {
   // real create-trip state from it and open the same modal handleSaveTrip is already wired to,
   // exactly as if the user had tapped "+ New Trip" and filled it in themselves, so every field
   // still gets reviewed/edited before anything is actually created.
-  useEffect(() => {
-    if (!pendingProposal) return;
-    const proposal = pendingProposal;
-    consumePendingProposal(); // one-shot — never re-trigger this on a later re-render
-
+  // Shared by the Home-tab suggestion handoff below and "Paste a booking confirmation" (D5,
+  // lib/confirmation-parser.ts) — both prefill the same create-trip form for review.
+  const applyTripProposal = (proposal: {
+    destination: string; destinationCoords?: { lat: number; lng: number }; startDate: Date; endDate: Date; hotel?: { label: string };
+  }) => {
     setEditTripId(null);
     setNewDestination(proposal.destination);
     setStartDate(proposal.startDate);
@@ -445,8 +447,60 @@ export default function TripsScreen() {
     resetHotelLookup();
 
     setShowCreateModal(true);
+  };
+
+  useEffect(() => {
+    if (!pendingProposal) return;
+    const proposal = pendingProposal;
+    consumePendingProposal(); // one-shot — never re-trigger this on a later re-render
+    applyTripProposal(proposal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingProposal]);
+
+  // "Paste a booking confirmation" (D5). Parsed on the phone first (works offline); only text
+  // with no recognisable destination goes to the server, which may ask Claude. Nothing is
+  // created until the user saves the form, and the text isn't kept.
+  const [showPaste, setShowPaste] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteBusy, setPasteBusy] = useState(false);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const handlePasteConfirmation = async () => {
+    const text = normalizeConfirmationText(pasteText);
+    if (!text) {
+      setPasteNote('Paste the whole confirmation email or message (up to 5,000 characters).');
+      return;
+    }
+    setPasteNote(null);
+    const local = parseConfirmation(text);
+    let proposal: any = isCompleteParse(local) ? local : null;
+    if (!proposal) {
+      setPasteBusy(true);
+      try {
+        const res = await apiFetch(`${API_URL}/api/trips/parse-confirmation`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (res.ok) {
+          const body = await res.json();
+          proposal = { ...body, startDate: new Date(body.startDate), endDate: new Date(body.endDate) };
+        }
+      } catch {
+        // Offline: fall through to whatever the phone found.
+      } finally {
+        setPasteBusy(false);
+      }
+    }
+    proposal = proposal ?? local;
+    if (!proposal) {
+      setPasteNote("Couldn't find travel dates and a place in that text.");
+      return;
+    }
+    applyTripProposal(proposal);
+    setShowPaste(false);
+    setPasteText('');
+    setPasteNote(proposal.destination ? 'Filled in from your confirmation. Check it before saving.' : 'Found the dates. Add the destination city.');
+  };
 
   // One city-photo lookup per trip, cached by trip id so switching tabs/re-rendering doesn't
   // refetch — same ref-guard shape as fetchedSlotKeys below.
@@ -1920,6 +1974,38 @@ export default function TripsScreen() {
 
             <Text style={styles.modalSubtitle}>Add a destination and travel dates to get started.</Text>
 
+            {!editTripId && (
+              <View style={styles.pasteBox}>
+                {showPaste ? (
+                  <>
+                    <TextInput
+                      style={[styles.textInput, styles.pasteInput]}
+                      placeholder="Paste a flight or hotel confirmation"
+                      placeholderTextColor="#64748B"
+                      value={pasteText}
+                      onChangeText={setPasteText}
+                      multiline
+                      maxLength={5000}
+                      textAlignVertical="top"
+                    />
+                    <View style={styles.pasteActions}>
+                      <TouchableOpacity onPress={() => { setShowPaste(false); setPasteNote(null); }}>
+                        <Text style={styles.pasteCancel}>Cancel</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.pasteButton} onPress={handlePasteConfirmation} disabled={pasteBusy}>
+                        {pasteBusy ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.pasteButtonText}>Fill in the trip</Text>}
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                ) : (
+                  <TouchableOpacity onPress={() => { setShowPaste(true); setPasteNote(null); }}>
+                    <Text style={styles.pasteLink}>📋 Paste a booking confirmation</Text>
+                  </TouchableOpacity>
+                )}
+                {pasteNote && <Text style={styles.pasteNote}>{pasteNote}</Text>}
+              </View>
+            )}
+
             <Text style={styles.inputLabel}>Destination City</Text>
             <View style={{ marginBottom: 28 }}>
               <TextInput
@@ -2065,6 +2151,14 @@ const styles = StyleSheet.create({
   nearbyBubbleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   nearbyBubble: { backgroundColor: 'rgba(16, 185, 129, 0.12)', borderWidth: 1, borderColor: '#10B981', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 },
   nearbyBubbleText: { color: '#10B981', fontWeight: '800', fontSize: 13 },
+  pasteBox: { marginBottom: 24 },
+  pasteLink: { color: '#60A5FA', fontSize: 15, fontWeight: '700' },
+  pasteInput: { minHeight: 120, marginBottom: 12 },
+  pasteActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 16 },
+  pasteCancel: { color: '#64748B', fontSize: 15, fontWeight: '600' },
+  pasteButton: { backgroundColor: '#3B82F6', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, minWidth: 120, alignItems: 'center' },
+  pasteButtonText: { color: '#FFF', fontWeight: '700', fontSize: 14 },
+  pasteNote: { color: '#FBBF24', fontSize: 13, marginTop: 10 },
   mutualWindowText: { color: '#FBBF24', fontSize: 11, fontWeight: '700', marginTop: 4 },
   nearbyBubbleSub: { color: '#6EE7B7', fontSize: 10, marginTop: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
 

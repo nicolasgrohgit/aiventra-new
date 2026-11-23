@@ -49,6 +49,8 @@ import {
   MUTUAL_PUSH_MIN_MINUTES, type TimeWindow
 } from './lib/window-overlap';
 import { interpretVibe, normalizeVibeText, vibeDayKey, VIBE_FREE_DAILY_LIMIT } from './lib/vibe-interpreter';
+import { isCompleteParse, normalizeConfirmationText, parseConfirmation } from './lib/confirmation-parser';
+import { confirmationClient, interpretConfirmationWithClaude } from './lib/confirmation-interpreter';
 
 dotenv.config({ quiet: true });
 
@@ -723,6 +725,42 @@ app.post('/api/trips', authenticate, async (req: AuthedRequest, res: express.Res
     void notifyTripOverlaps(trip, req.log);
   } catch (error: any) {
     reportError(error, req, 'create trip failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// "Paste a confirmation" (docs/differentiation-plan.md, D5). The app parses on the phone first
+// (lib/confirmation-parser.ts) and only calls this when that found no destination. Same regex
+// pass here, then Claude if ANTHROPIC_API_KEY is set. Returns a prefill for the create-trip
+// form — nothing is created. The text is neither stored nor logged.
+app.post('/api/trips/parse-confirmation', strictLimiter, authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const text = normalizeConfirmationText(req.body?.text);
+    if (!text) return res.status(400).json({ error: 'text is required (10-5000 characters)' });
+    const regex = parseConfirmation(text);
+    let result = regex;
+    let source: 'regex' | 'claude' = 'regex';
+    const client = confirmationClient();
+    if (!isCompleteParse(regex) && client) {
+      try {
+        const claude = await interpretConfirmationWithClaude(text, client);
+        if (claude) {
+          // Regex-found airport coordinates and hotel beat nothing; Claude fills the gaps.
+          result = {
+            ...claude,
+            ...(regex?.hotel && !claude.hotel ? { hotel: regex.hotel } : {}),
+          };
+          source = 'claude';
+        }
+      } catch (err: any) {
+        req.log.warn({ err: { name: err?.name, status: err?.status } }, 'confirmation interpretation fell back to regex');
+      }
+    }
+    req.log.info({ event: 'confirmation_parsed', source, found: !!result, hasDestination: !!result?.destination }, 'confirmation parsed');
+    if (!result) return res.status(422).json({ error: 'NOTHING_FOUND' });
+    res.json({ ...result, startDate: result.startDate.toISOString(), endDate: result.endDate.toISOString(), source });
+  } catch (error: any) {
+    reportError(error, req, 'parse confirmation failed');
     res.status(500).json({ error: 'Internal server error' });
   }
 });
