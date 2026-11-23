@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { isAccountGoneResponse } from './account-deletion';
 
 // Step 1 of the useAuth.tsx split (see docs/useauth-split-plan.md): the shared HTTP
 // plumbing every provider needs for authenticated requests, decoupled so it isn't
@@ -42,8 +43,18 @@ export function setAuthToken(token: string | null) {
   authToken = token;
 }
 
-export const apiFetch = (url: string, options: any = {}) => {
-  return fetch(url, {
+// Set by hooks/useAuth.tsx: signs the user out when the server says the account behind this
+// session no longer exists (deleted on another device, or by an admin after a web request).
+// Only that exact response (isAccountGoneResponse) triggers it — a plain 401 from an expired
+// token must not wipe an offline-first app's local data.
+let onAccountGone: (() => void) | null = null;
+
+export function setAccountGoneHandler(handler: (() => void) | null) {
+  onAccountGone = handler;
+}
+
+export const apiFetch = async (url: string, options: any = {}) => {
+  const res = await fetch(url, {
     ...options,
     headers: {
       ...options.headers,
@@ -51,4 +62,10 @@ export const apiFetch = (url: string, options: any = {}) => {
       ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
     }
   });
+  if (res.status === 401 && onAccountGone) {
+    // clone(): the caller still gets to read the body itself.
+    const body = await res.clone().json().catch(() => null);
+    if (isAccountGoneResponse(res.status, body)) onAccountGone();
+  }
+  return res;
 };

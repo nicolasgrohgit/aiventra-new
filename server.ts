@@ -34,8 +34,12 @@ import { searchCities } from './lib/geocoding';
 import { sendPushNotification } from './lib/push-notifications';
 import { sendMail } from './lib/mailer';
 import {
-  buildAccountDeletionPlan, isObjectIdString, isValidDeletionRequestEmail, normalizeDeletionRequestEmail, DeletionModel
+  buildAccountDeletionPlan, isObjectIdString, isValidDeletionRequestEmail, normalizeDeletionRequestEmail, DeletionModel,
+  ACCOUNT_GONE_ERROR,
 } from './lib/account-deletion';
+import { quotaCarryoverKey, carryoverRowCount } from './lib/quota-carryover';
+import { deleteRevenueCatCustomer } from './lib/revenuecat-customer';
+import QuotaCarryover from './models/QuotaCarryover';
 import { parseFeedbackKind, sanitizeFeedbackContext } from './lib/feedback';
 
 dotenv.config({ quiet: true });
@@ -175,19 +179,55 @@ interface AuthedRequest extends express.Request {
   userId?: string;
 }
 
-function authenticate(req: AuthedRequest, res: express.Response, next: express.NextFunction) {
+// A signature check alone would keep a deleted account's 30-day token working until it
+// expired, so the user behind the token must also still exist. Positive answers are cached per
+// instance for a minute (one indexed lookup per user per minute, not per request); deleting
+// on this instance evicts at once, other instances within USER_EXISTS_TTL_MS.
+const USER_EXISTS_TTL_MS = 60_000;
+const userExistsCache = new Map<string, number>();
+
+function forgetUserExists(userId: string) {
+  userExistsCache.delete(userId);
+}
+
+async function userStillExists(userId: string): Promise<boolean> {
+  const checkedAt = userExistsCache.get(userId);
+  if (checkedAt && Date.now() - checkedAt < USER_EXISTS_TTL_MS) return true;
+  if (!isObjectIdString(userId)) return false;
+  const exists = !!(await User.exists({ _id: userId }));
+  if (exists) {
+    if (userExistsCache.size > 10_000) userExistsCache.clear();
+    userExistsCache.set(userId, Date.now());
+  } else {
+    userExistsCache.delete(userId);
+  }
+  return exists;
+}
+
+async function authenticate(req: AuthedRequest, res: express.Response, next: express.NextFunction) {
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) {
     return res.status(401).json({ error: 'Missing authentication token' });
   }
+  let userId: string;
   try {
     const payload = jwt.verify(token, JWT_SECRET as string) as { userId: string };
-    req.userId = payload.userId;
-    next();
+    userId = payload.userId;
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
+  try {
+    if (!(await userStillExists(userId))) {
+      // The app signs out on this exact code (lib/account-deletion.ts, isAccountGoneResponse).
+      return res.status(401).json({ error: ACCOUNT_GONE_ERROR });
+    }
+  } catch (error: any) {
+    reportError(error, req, 'session user lookup failed');
+    return res.status(503).json({ error: 'Service temporarily unavailable' });
+  }
+  req.userId = userId;
+  next();
 }
 
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
@@ -303,6 +343,7 @@ app.post('/api/auth/login', strictLimiter, async (req: AuthedRequest, res: expre
         dob: dob || '1990-01-01'
       });
     }
+    if (isNewUser) await applyQuotaCarryover(user, req.log);
     const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET as string, { expiresIn: '30d' });
     req.log.info({ event: 'user_login', userId: user._id.toString(), isNewUser }, 'user login');
     res.json({ user, token });
@@ -365,6 +406,7 @@ app.post('/api/auth/google', strictLimiter, async (req: AuthedRequest, res: expr
         lastName: payload.family_name || payload.name?.split(' ')[1] || '',
         dob: '1990-01-01'
       });
+      await applyQuotaCarryover(user, req.log);
     }
 
     const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET as string, { expiresIn: '30d' });
@@ -488,9 +530,43 @@ const ACCOUNT_DELETION_MODELS: Record<DeletionModel, any> = {
   Event, Trip, Contact, FriendRequest, Suggestion, TripCreationEvent, AccountDeletionRequest, User
 };
 
-async function deleteAccountData(userId: string): Promise<Record<string, number> | null> {
+// Before the deletes: this month's trip count, kept against a keyed hash of the email until the
+// month ends (lib/quota-carryover.ts), so a new account with the same email doesn't get a fresh
+// free-tier allowance. $max so a second deletion in one month can't lower it.
+async function saveQuotaCarryover(userId: string, email: string | null | undefined) {
+  if (!email) return;
+  const { start, end } = getCurrentMonthBoundaries();
+  const count = await TripCreationEvent.countDocuments({ user_id: userId, createdAt: { $gte: start, $lt: end } });
+  if (count === 0) return;
+  await QuotaCarryover.updateOne(
+    { key: quotaCarryoverKey(email, JWT_SECRET as string), periodStart: start },
+    { $max: { count }, $set: { expireAt: end } },
+    { upsert: true }
+  );
+}
+
+// The other half, for a brand-new account: re-create that many TripCreationEvent rows so the
+// cap, the Subscription screen and the admin counts all see them, then drop the carryover (the
+// rows now carry it, and would carry it again if this account is deleted too). Best-effort:
+// failing here must not fail the sign-up.
+async function applyQuotaCarryover(user: { _id: any; email?: string | null }, log: any) {
+  try {
+    if (!user.email) return;
+    const { start } = getCurrentMonthBoundaries();
+    const carry = await QuotaCarryover.findOneAndDelete({ key: quotaCarryoverKey(user.email, JWT_SECRET as string), periodStart: start });
+    const rows = carryoverRowCount(carry?.count);
+    if (rows === 0) return;
+    await TripCreationEvent.insertMany(Array.from({ length: rows }, () => ({ user_id: user._id, createdAt: start })));
+    log.info({ event: 'quota_carryover_applied', rows }, 'trip count carried over from a deleted account');
+  } catch (err) {
+    log.warn({ err }, 'quota carryover failed');
+  }
+}
+
+async function deleteAccountData(userId: string, log: any): Promise<Record<string, number> | null> {
   const user = await User.findById(userId).select('email');
   if (!user) return null;
+  await saveQuotaCarryover(userId, user.email);
   const ownTripIds = (await Trip.find({ user_id: userId }).distinct('_id')).map((id: any) => id.toString());
   const affected: Record<string, number> = {};
   for (const step of buildAccountDeletionPlan(userId, ownTripIds, user.email)) {
@@ -500,6 +576,17 @@ async function deleteAccountData(userId: string): Promise<Record<string, number>
       : await model.deleteMany(step.filter);
     const n = step.op === 'updateMany' ? result.modifiedCount : result.deletedCount;
     affected[step.model] = (affected[step.model] || 0) + (n || 0);
+  }
+  forgetUserExists(userId);
+  // After Mongo, and never fatal: the account is already gone, and a RevenueCat outage
+  // shouldn't turn that into an error the user sees. A failure is reported so it can be
+  // removed by hand (RevenueCat dashboard → Customers → the Odys user id).
+  try {
+    const rc = await deleteRevenueCatCustomer(userId);
+    affected.RevenueCatCustomer = rc === 'deleted' ? 1 : 0;
+    if (rc === 'failed') log.error({ event: 'revenuecat_customer_delete_failed', userId }, 'RevenueCat customer not deleted — remove by hand');
+  } catch (err) {
+    log.error({ err, event: 'revenuecat_customer_delete_failed', userId }, 'RevenueCat customer not deleted — remove by hand');
   }
   return affected;
 }
@@ -512,7 +599,7 @@ app.delete('/api/users/me', strictLimiter, authenticate, async (req: AuthedReque
     if (!isObjectIdString(req.userId)) {
       return res.status(400).json({ error: 'This account only exists on the device' });
     }
-    const affected = await deleteAccountData(req.userId);
+    const affected = await deleteAccountData(req.userId, req.log);
     if (!affected) {
       return res.status(404).json({ error: 'User not found' });
     }
@@ -2143,7 +2230,7 @@ app.delete('/admin/api/users/:id', adminLimiter, requireAdminToken, async (req: 
     if (!isObjectIdString(req.params.id)) {
       return res.status(400).json({ error: 'Invalid user id' });
     }
-    const affected = await deleteAccountData(req.params.id);
+    const affected = await deleteAccountData(req.params.id, req.log);
     if (!affected) {
       return res.status(404).json({ error: 'User not found' });
     }

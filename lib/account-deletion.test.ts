@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  buildAccountDeletionPlan, interpretAccountDeletionStatus, isObjectIdString, isValidDeletionRequestEmail, normalizeDeletionRequestEmail
+  ACCOUNT_GONE_ERROR, buildAccountDeletionPlan, interpretAccountDeletionStatus, isAccountGoneResponse, isObjectIdString,
+  isValidDeletionRequestEmail, normalizeDeletionRequestEmail
 } from './account-deletion';
 
 const USER = '665f1c2e9b1d4a0012345678';
@@ -131,4 +132,17 @@ test('any other response leaves the account in place and says why', () => {
   assert.match(!expired.deleted ? expired.message : '', /sign in again/i);
   const limited = interpretAccountDeletionStatus(429);
   assert.match(!limited.deleted ? limited.message : '', /15 minutes/);
+});
+
+test('a deleted account is recognised only by its exact 401 body', () => {
+  assert.equal(isAccountGoneResponse(401, { error: ACCOUNT_GONE_ERROR }), true);
+  // An expired token must never look like a deleted account — that would wipe local data.
+  assert.equal(isAccountGoneResponse(401, { error: 'Invalid or expired token' }), false);
+  assert.equal(isAccountGoneResponse(401, null), false);
+  assert.equal(isAccountGoneResponse(403, { error: ACCOUNT_GONE_ERROR }), false);
+});
+
+test('deleting an account that is already gone counts as deleted', () => {
+  assert.deepEqual(interpretAccountDeletionStatus(401, { error: ACCOUNT_GONE_ERROR }), { deleted: true });
+  assert.equal(interpretAccountDeletionStatus(401, { error: 'Invalid or expired token' }).deleted, false);
 });

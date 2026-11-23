@@ -5,6 +5,22 @@ All notable changes to Odys.ai are documented here. Format loosely follows
 this is still pre-release/beta.
 
 ## [Unreleased]
+### Fixed
+- **Account deletion gaps** found after the first pass:
+  - A deleted account's existing sessions stopped working only when the 30-day token expired.
+    `authenticate` now also checks the user still exists (cached per instance for 60s, evicted
+    immediately on this instance's own deletions) and answers `401 {error: "ACCOUNT_NOT_FOUND"}`;
+    the app signs out on exactly that code (`setAccountGoneHandler` in `lib/api-client.ts`),
+    never on a plain 401.
+  - Deleting and re-creating an account reset the free plan's monthly trip count. This month's
+    count is now kept in `QuotaCarryover` under an HMAC of the email (no user reference, TTL to
+    month end, `lib/quota-carryover.ts`) and re-applied as `TripCreationEvent` rows when an
+    account with that email is created again that month.
+  - The RevenueCat customer is now deleted with the account (`lib/revenuecat-customer.ts`, API
+    v2), best-effort after the Mongo deletes; inert until `REVENUECAT_API_KEY` and
+    `REVENUECAT_PROJECT_ID` are set on the server.
+  - Privacy policy and `docs/play-data-safety.md` updated: what remains after deletion and for
+    how long, and that deletion does not cancel a Play subscription.
 ### Added
 - **Account deletion** (Play requires it before closed testing).
   - `DELETE /api/users/me` — removes the account and everything keyed to it: own trips and

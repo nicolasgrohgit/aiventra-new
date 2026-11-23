@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { apiFetch, API_URL, setAuthToken } from '@/lib/api-client';
+import { apiFetch, API_URL, setAccountGoneHandler, setAuthToken } from '@/lib/api-client';
 import { registerForPushNotificationsAsync } from '@/lib/push-token';
 import { identifyPurchasesUser, resetPurchasesUser } from '@/lib/purchases';
 import { interpretAccountDeletionStatus } from '@/lib/account-deletion';
@@ -217,6 +217,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // state/storage when it goes null, rather than this hook reaching into their concerns.
   };
 
+  // Account deleted elsewhere (another device, or an admin working a web deletion request):
+  // the server answers this session with ACCOUNT_NOT_FOUND, and the right response is the same
+  // as a local sign-out. logout only touches state setters/storage, so a stale closure is fine.
+  useEffect(() => {
+    setAccountGoneHandler(() => logout());
+    return () => setAccountGoneHandler(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The one mutator here that is deliberately NOT offline-first: local data is only wiped once
   // the server confirms the account is gone (lib/account-deletion.ts decides what counts), so a
   // failed request leaves the user signed in with everything intact.
@@ -226,7 +235,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (id && !String(id).startsWith('mock_')) {
       try {
         const res = await apiFetch(`${API_URL}/api/users/me`, { method: 'DELETE' });
-        const outcome = interpretAccountDeletionStatus(res.status);
+        const body = await res.clone().json().catch(() => null);
+        const outcome = interpretAccountDeletionStatus(res.status, body);
         if (!outcome.deleted) return { ok: false, message: outcome.message };
       } catch (err) {
         console.warn('Account deletion request failed:', err);

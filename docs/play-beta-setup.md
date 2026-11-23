@@ -107,6 +107,12 @@ whole lifecycle — renew, grace, expire — can be tested in an afternoon.
    - Authorization header: a long random string (`openssl rand -hex 32`). Set the same value
      as `REVENUECAT_WEBHOOK_SECRET` on Cloud Run. Secret — never in the app build.
    - Environment: both production and sandbox (license-tester purchases are sandbox).
+8. **Account deletion → RevenueCat.** Deleting an Odys account also deletes the RevenueCat
+   customer, which needs a v2 **secret** key (`sk_…`) with *Customer information: Read & write*
+   on Cloud Run as `REVENUECAT_API_KEY`, plus `REVENUECAT_PROJECT_ID` (`proj2fabec90`). Both
+   unset = that step is skipped and the customer stays in RevenueCat (logged per deletion as
+   `RevenueCatCustomer: 0`). The same key, with *Project configuration: Read & write* too, is
+   what `secrets/revenuecat-api-key` holds for `npm run setup-billing revenuecat`.
 
 ## 6. Closed testing (the 14-day clock)
 

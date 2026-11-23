@@ -4,9 +4,13 @@
 // Executed by deleteAccountData() in server.ts, shared by DELETE /api/users/me (in-app) and
 // DELETE /admin/api/users/:id (requests that arrive through public/delete-account.html).
 //
-// Hard delete, no soft-delete window (docs/differentiation-plan.md, B1). Not covered here
-// because it isn't in Mongo: the user's customer record at RevenueCat / their Google Play
-// subscription, which Google keeps billing until the user cancels it in Play.
+// Hard delete, no soft-delete window (docs/differentiation-plan.md, B1). Outside this plan
+// because they aren't plain Mongo deletes (deleteAccountData() in server.ts runs them):
+// - the RevenueCat customer record (lib/revenuecat-customer.ts, best-effort);
+// - this month's trip count, kept under a keyed email hash until the month ends
+//   (lib/quota-carryover.ts) so deleting and re-registering doesn't reset the free-tier cap.
+// Not covered at all: the Google Play subscription, which Google keeps billing until the
+// user cancels it in Play.
 
 export type DeletionModel =
   | 'Event'
@@ -83,15 +87,25 @@ export function isValidDeletionRequestEmail(email: string): boolean {
   return email.length <= 254 && EMAIL_RE.test(email);
 }
 
+// The body `authenticate` (server.ts) sends with a 401 when the token is valid but its user no
+// longer exists — the account was deleted on another device or by an admin. The app signs
+// out on exactly this code (lib/api-client.ts), never on a plain 401: an expired token on an
+// offline-first app must not wipe local data.
+export const ACCOUNT_GONE_ERROR = 'ACCOUNT_NOT_FOUND';
+
+export function isAccountGoneResponse(status: number, body: unknown): boolean {
+  return status === 401 && !!body && typeof body === 'object' && (body as any).error === ACCOUNT_GONE_ERROR;
+}
+
 export type AccountDeletionOutcome = { deleted: true } | { deleted: false; message: string };
 
 // How the app reads the response to DELETE /api/users/me (hooks/useAuth.tsx's deleteAccount).
 // Only a "deleted" outcome signs the user out and wipes local data — telling someone their
 // account is gone while the server still holds it would be worse than an error message.
-export function interpretAccountDeletionStatus(status: number): AccountDeletionOutcome {
+export function interpretAccountDeletionStatus(status: number, body?: unknown): AccountDeletionOutcome {
   if (status >= 200 && status < 300) return { deleted: true };
   // Already deleted (from another device, or by an admin after a web request).
-  if (status === 404) return { deleted: true };
+  if (status === 404 || isAccountGoneResponse(status, body)) return { deleted: true };
   if (status === 401) {
     return { deleted: false, message: 'Your session has expired. Sign out, sign in again, then delete your account.' };
   }

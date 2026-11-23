@@ -25,7 +25,7 @@ does not load.
 | Does your app collect or share any of the required user data types? | **Yes** | See the table below. |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** | Release builds talk to the Cloud Run URL over HTTPS only (`eas.json` → `EXPO_PUBLIC_API_URL`). |
 | Which methods of account creation does your app support? | **OAuth** (Google Sign-In) and **Other** — describe as "email address" | `POST /api/auth/google` and `POST /api/auth/login`. There is no password. |
-| Delete account URL | the URL above | In-app: Profile → Delete account (`DELETE /api/users/me`). Web: the form on that page. |
+| Delete account URL | the URL above | In-app: Profile → Delete account (`DELETE /api/users/me`). Web: the form on that page.  What stays after deletion, and for how long, is in the privacy policy's "How long we keep it": request logs (30 days), this month's trip count under an HMAC of the email (`QuotaCarryover`, expires at month end — fraud prevention, which Play allows to be retained if disclosed), Google Play's own purchase records. The RevenueCat customer is deleted (`lib/revenuecat-customer.ts`). |
 | Do you provide a way for users to request that some or all of their data is deleted without deleting their account? | **No** | Trips, events and contacts can be deleted one by one in the app, but there is no web page for it, and this question is optional. |
 
 ## Data types
