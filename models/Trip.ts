@@ -44,6 +44,7 @@ export interface ITrip extends Document {
   // resolves a linked trip's events from the ORIGINAL trip_id, filtered to events this
   // participant is actually invited to — never the organizer's full itinerary.
   linkedTripId?: mongoose.Types.ObjectId;
+  overlapNotifiedKeys: string[];
 }
 
 const TripSchema = new Schema<ITrip>({
@@ -65,7 +66,10 @@ const TripSchema = new Schema<ITrip>({
     }],
     default: []
   },
-  linkedTripId: { type: Schema.Types.ObjectId, ref: 'Trip' }
+  linkedTripId: { type: Schema.Types.ObjectId, ref: 'Trip' },
+  // Overlap alerts already sent for this trip, as "<otherUserId>:<city>" (server.ts,
+  // notifyTripOverlaps / lib/presence-overlap.ts) — one alert per pair per trip and city.
+  overlapNotifiedKeys: { type: [String], default: [] },
   // Events (created or imported) live in their own collection, queried by trip_id — see
   // models/Event.ts. They used to be embedded here, but an embedded array can't be queried
   // from the invited participant's side ("events I'm invited to") without scanning every

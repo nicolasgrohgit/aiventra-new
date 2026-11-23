@@ -41,6 +41,9 @@ import { quotaCarryoverKey, carryoverRowCount } from './lib/quota-carryover';
 import { deleteRevenueCatCustomer } from './lib/revenuecat-customer';
 import QuotaCarryover from './models/QuotaCarryover';
 import { parseFeedbackKind, sanitizeFeedbackContext } from './lib/feedback';
+import {
+  findTripOverlaps, overlapMessage, overlapNotificationKey, visiblePresence, type PresenceTrip, type PresenceUser
+} from './lib/presence-overlap';
 
 dotenv.config({ quiet: true });
 
@@ -706,6 +709,8 @@ app.post('/api/trips', authenticate, async (req: AuthedRequest, res: express.Res
     await ensurePlacesForCity(destination).catch((err) => req.log.warn({ err }, 'places population failed'));
     req.log.info({ event: 'trip_created', userId: req.userId, tripId: trip._id.toString(), destination }, 'trip created');
     res.json(trip);
+    // After the response: alerts are a side effect, not something the creator waits on.
+    void notifyTripOverlaps(trip, req.log);
   } catch (error: any) {
     reportError(error, req, 'create trip failed');
     res.status(500).json({ error: 'Internal server error' });
@@ -735,6 +740,9 @@ app.put('/api/trips/:id', authenticate, async (req: AuthedRequest, res: express.
     }
 
     res.json(trip);
+    if (destination !== undefined || startDate !== undefined || endDate !== undefined || sharedWithCircles !== undefined) {
+      void notifyTripOverlaps(trip, req.log);
+    }
   } catch (error: any) {
     reportError(error, req, 'update trip failed');
     res.status(500).json({ error: 'Internal server error' });
@@ -804,6 +812,103 @@ app.delete('/api/trips/:tripId/dismissed-slots/:slotKey', authenticate, async (r
   }
 });
 
+function toPresenceTrip(t: any): PresenceTrip {
+  return {
+    id: t._id.toString(),
+    userId: t.user_id.toString(),
+    destination: t.destination,
+    start: t.start_date,
+    end: t.end_date,
+    sharedWithCircles: t.sharedWithCircles || [],
+    linkedTripId: t.linkedTripId ? t.linkedTripId.toString() : null
+  };
+}
+
+function toPresenceUser(u: any): PresenceUser {
+  return { id: u._id.toString(), name: u.full_name || u.email, homebase: u.homebase, homebaseSharedCircles: u.homebaseSharedCircles || [] };
+}
+
+// Overlap alerts (docs/differentiation-plan.md, D1): after a trip is created, or its city,
+// dates or sharing change, push "Sam will be in Lisbon Tue–Thu, same as you" to each side that
+// is allowed to know. Each pair is recorded on both trips involved (Trip.overlapNotifiedKeys)
+// so neither trip re-announces it. Best-effort, never fails the trip request; free for
+// everyone. Pushes go only to users with a push token, but the pair is recorded either way.
+async function notifyTripOverlaps(tripDoc: any, log: any) {
+  try {
+    const trip = toPresenceTrip(tripDoc);
+    if (trip.linkedTripId || trip.end.getTime() < Date.now()) return;
+    const [pointingAtOwner, ownerContacts] = await Promise.all([
+      Contact.find({ contact_user_id: trip.userId }).select('owner_user_id circle_tags'),
+      Contact.find({ owner_user_id: trip.userId, contact_user_id: { $exists: true, $ne: null } }).select('contact_user_id circle_tags')
+    ]);
+    const index = (rows: any[], idField: string) => {
+      const m = new Map<string, Set<string>>();
+      for (const r of rows) {
+        const id = r[idField]?.toString();
+        if (!id) continue;
+        if (!m.has(id)) m.set(id, new Set());
+        for (const tag of r.circle_tags || []) m.get(id)!.add(tag);
+      }
+      return m;
+    };
+    const circlesOthersPutOwnerIn = index(pointingAtOwner, 'owner_user_id');
+    const circlesOwnerPutOthersIn = index(ownerContacts, 'contact_user_id');
+    const otherIds = Array.from(new Set([...circlesOthersPutOwnerIn.keys(), ...circlesOwnerPutOthersIn.keys()]))
+      .filter(id => id !== trip.userId);
+    if (otherIds.length === 0) return;
+
+    const cityRegex = { $regex: escapeRegExp(cityNeedle(trip.destination)), $options: 'i' };
+    const [others, otherTripDocs, owner] = await Promise.all([
+      User.find({ _id: { $in: otherIds } }).select('full_name email homebase homebaseSharedCircles expoPushToken'),
+      Trip.find({
+        user_id: { $in: otherIds }, destination: cityRegex, linkedTripId: null,
+        start_date: { $lte: trip.end }, end_date: { $gte: trip.start }
+      }),
+      User.findById(trip.userId).select('full_name email expoPushToken')
+    ]);
+    if (!owner) return;
+    const overlaps = findTripOverlaps({
+      trip,
+      others: others.map(toPresenceUser),
+      otherTrips: otherTripDocs.map(toPresenceTrip),
+      circlesOthersPutOwnerIn,
+      circlesOwnerPutOthersIn,
+      notifiedKeys: tripDoc.overlapNotifiedKeys || []
+    });
+    if (overlaps.length === 0) return;
+
+    const othersById = new Map(others.map((u: any) => [u._id.toString(), u]));
+    const ownerName = owner.full_name || owner.email;
+    const sends: Promise<void>[] = [];
+    const ownKeys: string[] = [];
+    for (const o of overlaps) {
+      const other: any = othersById.get(o.otherUserId);
+      if (!other) continue;
+      ownKeys.push(overlapNotificationKey(o.otherUserId, trip.destination));
+      if (o.toOwner && owner.expoPushToken) {
+        const msg = overlapMessage(other.full_name || other.email, trip.destination, o.toOwner, 'owner', tripDoc.timezone);
+        sends.push(sendPushNotification(owner.expoPushToken, msg.title, msg.body, { type: 'trip_overlap', tripId: trip.id, friendUserId: o.otherUserId }));
+      }
+      if (o.toOther && other.expoPushToken) {
+        const msg = overlapMessage(ownerName, trip.destination, o.toOther, 'other', tripDoc.timezone);
+        sends.push(sendPushNotification(other.expoPushToken, msg.title, msg.body, {
+          type: 'trip_overlap', friendUserId: trip.userId, ...(o.toOther.otherTripId ? { tripId: o.toOther.otherTripId } : {})
+        }));
+      }
+      // The other person's trip learns about this pair too, so editing it later doesn't re-announce.
+      const theirTripId = o.toOwner?.otherTripId || o.toOther?.otherTripId;
+      if (theirTripId) {
+        await Trip.updateOne({ _id: theirTripId }, { $addToSet: { overlapNotifiedKeys: overlapNotificationKey(trip.userId, trip.destination) } });
+      }
+    }
+    await Trip.updateOne({ _id: trip.id }, { $addToSet: { overlapNotifiedKeys: { $each: ownKeys } } });
+    await Promise.all(sends);
+    log.info({ event: 'trip_overlaps_notified', tripId: trip.id, pairs: ownKeys.length, pushes: sends.length }, 'trip overlap alerts');
+  } catch (err) {
+    log.warn({ err }, 'trip overlap alerts failed');
+  }
+}
+
 // Friend discovery for trip planning — sharer-driven, not symmetric: whether I can see
 // someone's shared presence depends on THEIR contact list (do they have a Contact pointing
 // at me, tagged with a circle they've shared that presence with), never on how I've
@@ -837,55 +942,34 @@ app.get('/api/friends-nearby', authenticate, async (req: AuthedRequest, res: exp
       return res.json([]);
     }
 
-    const results = new Map<string, any>();
-    const addMatch = (user: any, matchType: 'lives_here' | 'visiting', tripDates?: { startDate: Date; endDate: Date }) => {
-      const id = user._id.toString();
-      if (!results.has(id)) {
-        results.set(id, {
-          userId: id,
-          name: user.full_name || user.email,
-          avatarUrl: user.avatar_url,
-          matches: []
-        });
-      }
-      results.get(id).matches.push(matchType === 'visiting' ? { type: matchType, ...tripDates } : { type: matchType });
-    };
-
-    // "Living there" — homebase match, not date-bound.
-    const homebaseMatches = await User.find({
-      _id: { $in: candidateIds },
-      homebase: cityRegex,
-      homebaseSharedCircles: { $ne: [] }
-    });
-    for (const u of homebaseMatches) {
-      const myCircles = circlesByOwner.get(u._id.toString())!;
-      if (u.homebaseSharedCircles.some((c: string) => myCircles.has(c))) {
-        addMatch(u, 'lives_here');
-      }
-    }
-
-    // "Traveling there" — a shared trip, with dates overlapping the given range if provided.
+    // Candidates who live there or have a shared trip there; lib/presence-overlap.ts decides
+    // what of each is visible to me (the same rule the overlap alerts use).
+    const range = startDate && endDate && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime())
+      ? { start: startDate, end: endDate } : null;
     const tripFilter: any = {
       user_id: { $in: candidateIds },
       destination: cityRegex,
       sharedWithCircles: { $ne: [] }
     };
-    if (startDate && endDate && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime())) {
-      tripFilter.start_date = { $lte: endDate };
-      tripFilter.end_date = { $gte: startDate };
+    if (range) {
+      tripFilter.start_date = { $lte: range.end };
+      tripFilter.end_date = { $gte: range.start };
     }
-    const tripMatches = await Trip.find(tripFilter);
-    if (tripMatches.length > 0) {
-      const tripOwnerIds = Array.from(new Set(tripMatches.map(t => t.user_id.toString())));
-      const tripOwners = await User.find({ _id: { $in: tripOwnerIds } });
-      const ownerById = new Map(tripOwners.map(u => [u._id.toString(), u]));
-      for (const t of tripMatches) {
-        const ownerId = t.user_id.toString();
-        const myCircles = circlesByOwner.get(ownerId)!;
-        const owner = ownerById.get(ownerId);
-        if (owner && t.sharedWithCircles.some((c: string) => myCircles.has(c))) {
-          addMatch(owner, 'visiting', { startDate: t.start_date, endDate: t.end_date });
-        }
+    const [homebaseUsers, tripDocs] = await Promise.all([
+      User.find({ _id: { $in: candidateIds }, homebase: cityRegex, homebaseSharedCircles: { $ne: [] } }),
+      Trip.find(tripFilter)
+    ]);
+    const presenceTrips = tripDocs.map(toPresenceTrip);
+    const ownerIds = new Set([...homebaseUsers.map((u: any) => u._id.toString()), ...presenceTrips.map(t => t.userId)]);
+    const owners = await User.find({ _id: { $in: Array.from(ownerIds) } });
+
+    const results = new Map<string, any>();
+    for (const u of owners) {
+      const id = u._id.toString();
+      const matches = visiblePresence(toPresenceUser(u), presenceTrips, city, circlesByOwner.get(id), range)
+        .map(m => m.type === 'visiting' ? { type: m.type, startDate: m.startDate, endDate: m.endDate } : m);
+      if (matches.length > 0) {
+        results.set(id, { userId: id, name: u.full_name || u.email, avatarUrl: u.avatar_url, matches });
       }
     }
 

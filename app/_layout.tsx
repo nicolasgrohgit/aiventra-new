@@ -1,4 +1,5 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { useNotificationRouting } from '@/hooks/useNotificationRouting';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
@@ -57,6 +58,8 @@ function InitialLayout() {
       }
     }, 10);
   }, [user, hasCompletedOnboarding, segments, rootNavigationState?.key, isMounted, isReady, router]);
+
+  useNotificationRouting(isReady && !!user && hasCompletedOnboarding);
 
   return (
     <Stack>

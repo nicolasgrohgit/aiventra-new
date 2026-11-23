@@ -5,6 +5,18 @@ All notable changes to Odys.ai are documented here. Format loosely follows
 this is still pre-release/beta.
 
 ## [Unreleased]
+### Added — differentiation plan, phases 2–4 (`docs/differentiation-plan.md`)
+- **Overlap alerts (D1).** Creating a trip, or changing its city, dates or sharing, pushes
+  "Sam will be in Lisbon Thu 3 – Fri 4 Dec, same as you" to each side that is allowed to know —
+  the same sharer-driven rule as friends-nearby, applied to each direction separately, so you
+  only hear about trips (or a home city) someone shared with you. Each pair is announced once
+  per trip and city (`Trip.overlapNotifiedKeys`, recorded on both trips); a participant's copy
+  of a trip is never announced. Free for everyone. The matching moved out of
+  `GET /api/friends-nearby` into the pure `lib/presence-overlap.ts`, which both now use.
+- **Tapping a notification opens the right screen** (`lib/notification-routes.ts`,
+  `hooks/useNotificationRouting.ts`): overlap alerts and event invites open the trip (the
+  Trips tab un-collapses and scrolls to it), friend requests open Circles. Notifications that
+  arrive while the app is open are now shown as a banner.
 ### Fixed
 - **Account deletion gaps** found after the first pass:
   - A deleted account's existing sessions stopped working only when the 30-day token expired.

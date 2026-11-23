@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StyleSheet, View, Text, Platform, ScrollView, RefreshControl, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, Image, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { useAuth } from '@/hooks/useAuth';
@@ -204,6 +205,30 @@ export default function TripsScreen() {
   // "Current Schedule" (renamed from "Scheduled Sequence") collapse — shows only the first 2
   // entries by default, same reasoning as above but for that list specifically.
   const [expandedTimelineIds, setExpandedTimelineIds] = useState<Set<string>>(new Set());
+
+  // A tapped trip notification (overlap alert, event invite — lib/notification-routes.ts)
+  // lands here with ?focusTripId=…: un-collapse that card and scroll to it once it's laid out.
+  const { focusTripId } = useLocalSearchParams<{ focusTripId?: string }>();
+  const scrollRef = useRef<ScrollView>(null);
+  const tripCardY = useRef<Record<string, number>>({});
+  const [pendingFocusTripId, setPendingFocusTripId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusTripId) return;
+    setCollapsedTripIds(prev => {
+      if (!prev.has(focusTripId)) return prev;
+      const next = new Set(prev);
+      next.delete(focusTripId);
+      return next;
+    });
+    setPendingFocusTripId(focusTripId);
+  }, [focusTripId]);
+  const scrollToPendingTrip = (tripId: string) => {
+    if (pendingFocusTripId !== tripId) return;
+    const y = tripCardY.current[tripId];
+    if (y === undefined) return;
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+    setPendingFocusTripId(null);
+  };
 
   // Events live in their own collection now (not embedded in the trip), so each trip's
   // events are fetched separately and kept in local screen state — same pattern the Home
@@ -1103,6 +1128,7 @@ export default function TripsScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -1199,7 +1225,11 @@ export default function TripsScreen() {
             const isLocalTrip = isHomeTurf(user?.homebase, trip.destination);
 
             return (
-              <View key={trip.id} style={styles.tripCard}>
+              <View
+                key={trip.id}
+                style={styles.tripCard}
+                onLayout={(e) => { tripCardY.current[trip.id] = e.nativeEvent.layout.y; scrollToPendingTrip(trip.id); }}
+              >
                  {/* Highest-rated place with a real photo for this city — see GET /api/places/
                      city-photo. Negative margins bleed it past tripCard's own padding so it
                      spans full-width with rounded top corners matching the card (tripCard's
