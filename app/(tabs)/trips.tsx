@@ -20,7 +20,7 @@ import { searchHotelLocation, HotelLocationResult } from '@/lib/hotel-geocoding'
 import { CircleShareSelector } from '@/components/ui/circle-share-selector';
 import { FOOD_GENRES_CATEGORIZED, ACTIVITY_GENRES_CATEGORIZED, EVENT_GENRES_CATEGORIZED } from '@/constants/preferences';
 import { buildMapsUrl, MapsDestination } from '@/lib/maps-link';
-import { TripEvent, InvitedTripEvent, TripBaseLocation, TripMock, formatDistanceLabel, placePhotoUri, isTripPast, formatTripLimitMessage } from '@/lib/trip-types';
+import { TripEvent, InvitedTripEvent, TripBaseLocation, TripMock, formatDistanceLabel, placePhotoUri, isTripPast, formatTripLimitMessage, toImportedCalendarEvents } from '@/lib/trip-types';
 import { PlaceCard } from '@/components/trips/place-card';
 import { RefineSearchCard } from '@/components/trips/refine-search-card';
 import { CalendarEventCard } from '@/components/trips/calendar-event-card';
@@ -53,15 +53,6 @@ const formatTripDate = (d: Date, tz: string) => d.toLocaleDateString('en-CA', { 
 
 // formatDistanceLabel/placePhotoUri now live in lib/trip-types.ts (shared with
 // components/trips/place-card.tsx, which needs them too).
-
-// getTripDaySchedule's real-calendar path (vs. its hardcoded weekday/weekend fallback) needs
-// imported events in CalendarEvent shape — only 'imported' events represent an actual busy
-// block on the device calendar; 'created' events are things the user is proposing to do
-// during their free time, not obstacles to route around.
-const toImportedCalendarEvents = (events: TripEvent[]) =>
-  events
-    .filter(e => e.source === 'imported')
-    .map(e => ({ id: e._id, title: e.title, startTime: new Date(e.start_time), endTime: new Date(e.end_time), location: e.location, allDay: e.allDay }));
 
 // A local's own city needs no "what should I do here" AI proposals — they live there, they
 // know it. Same loose city-matching as cityNeedle/buildCityDurationQuery in

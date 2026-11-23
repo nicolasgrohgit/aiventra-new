@@ -17,6 +17,14 @@ this is still pre-release/beta.
   `hooks/useNotificationRouting.ts`): overlap alerts and event invites open the trip (the
   Trips tab un-collapses and scrolls to it), friend requests open Circles. Notifications that
   arrive while the app is open are now shown as a banner.
+- **Free-window nudges (D2).** During a trip, a device-local notification 45 minutes before
+  each free window of an hour or more ("Free 18:30–21:00 in Lisbon — your evening is open"),
+  never before 08:00 local, at most 3 a day, skipping windows dismissed on the trip card.
+  Tapping it opens Smart Suggestions for that window. Free plan: evenings only; Premium: every
+  window (the plan comparison row is now "Free-time reminders"). Scheduled on the phone by
+  `hooks/useSlotNudges.ts` for the next 3 days, refreshed on every foreground — no server cron,
+  works offline. Rules in the pure `lib/slot-nudges.ts`. Profile → **Free-time reminders**
+  switch (`preferences.slotNudges`, on unless turned off).
 ### Fixed
 - **Account deletion gaps** found after the first pass:
   - A deleted account's existing sessions stopped working only when the 30-day token expired.

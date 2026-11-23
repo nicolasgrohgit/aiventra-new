@@ -118,3 +118,13 @@ export function formatTripLimitMessage(limit: number | null | undefined, periodE
 // Google photoRef into real image bytes needs GOOGLE_PLACES_API_KEY, which must never leave
 // the server. Only call this when place.hasPhoto is true — the endpoint 404s otherwise.
 export const placePhotoUri = (placeId: string) => `${API_URL}/api/places/${placeId}/photo`;
+
+// getTripDaySchedule's real-calendar path (vs. its hardcoded weekday/weekend fallback) needs
+// imported events in CalendarEvent shape — only 'imported' events represent an actual busy
+// block on the device calendar; 'created' events are things the user is proposing to do
+// during their free time, not obstacles to route around. Shared by app/(tabs)/trips.tsx and
+// hooks/useSlotNudges.ts so both see the same free windows.
+export const toImportedCalendarEvents = (events: TripEvent[]) =>
+  events
+    .filter(e => e.source === 'imported')
+    .map(e => ({ id: e._id, title: e.title, startTime: new Date(e.start_time), endTime: new Date(e.end_time), location: e.location, allDay: e.allDay }));

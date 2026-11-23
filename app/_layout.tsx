@@ -1,5 +1,6 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { useNotificationRouting } from '@/hooks/useNotificationRouting';
+import { useSlotNudges } from '@/hooks/useSlotNudges';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
@@ -60,6 +61,7 @@ function InitialLayout() {
   }, [user, hasCompletedOnboarding, segments, rootNavigationState?.key, isMounted, isReady, router]);
 
   useNotificationRouting(isReady && !!user && hasCompletedOnboarding);
+  useSlotNudges();
 
   return (
     <Stack>

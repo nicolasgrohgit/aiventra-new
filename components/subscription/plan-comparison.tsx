@@ -16,7 +16,7 @@ function featureRows(tripCap: number | null): FeatureRow[] {
   return [
     { label: 'Scheduled trips', free: tripCap ? `${tripCap} per month` : 'Capped', premium: 'Unlimited' },
     { label: 'Blind joint-matching invites', free: 'Capped', premium: 'Unlimited' },
-    { label: 'Proactive event alerts', free: '—', premium: 'Included' },
+    { label: 'Free-time reminders', free: 'Evenings', premium: 'Every free window' },
     { label: 'Recommendation search radius', free: 'Standard', premium: 'Priority / expanded' },
     { label: 'Strava / Visorando routes', free: '—', premium: 'First access' },
   ];

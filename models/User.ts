@@ -22,6 +22,9 @@ export interface IUser extends Document {
     // getMealWindows, the single source of truth. Undefined = today's fixed defaults.
     earliestLunchTime?: string;
     earliestDinnerTime?: string;
+    // Free-window nudges (hooks/useSlotNudges.ts). Undefined = on; only an explicit false turns
+    // them off (Profile → Free-time reminders).
+    slotNudges?: boolean;
   };
   // Circles that can see this user's homebase as a standing "lives here" presence signal —
   // separate from any specific trip. Empty by default (private); opt-in only, editable
@@ -96,6 +99,7 @@ const UserSchema = new Schema<IUser>({
     eventGenres: [{ type: String }],
     earliestLunchTime: { type: String },
     earliestDinnerTime: { type: String },
+    slotNudges: { type: Boolean },
   },
   homebaseSharedCircles: { type: [String], default: [] },
   expoPushToken: { type: String },

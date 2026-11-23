@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, ScrollView, TouchableOpacity, Text, TextInput, Alert, ActivityIndicator, Linking } from 'react-native';
+import { StyleSheet, View, ScrollView, TouchableOpacity, Text, TextInput, Alert, ActivityIndicator, Linking, Switch } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import Constants from 'expo-constants';
@@ -417,6 +417,24 @@ export default function ProfileScreen() {
            <ConfigRowModal title="Favorite Event Types" arrayString={eventGenres} openModal={() => setShowEventModal(true)} />
         </View>
 
+        {/* Free-window nudges (hooks/useSlotNudges.ts). Saved immediately, not with "Save
+            Changes": a switch that only takes effect after another button reads as broken. */}
+        <View style={[styles.engineConfigCard, styles.toggleCard]}>
+          <View style={styles.toggleText}>
+            <Text style={styles.cardHeader}>Free-time reminders</Text>
+            <Text style={styles.cardDesc}>
+              {isPremiumEntitled(user)
+                ? 'A heads-up 45 minutes before each free window of an hour or more during a trip.'
+                : 'A heads-up 45 minutes before a free evening during a trip. Premium adds every free window.'}
+            </Text>
+          </View>
+          <Switch
+            value={user?.preferences?.slotNudges !== false}
+            onValueChange={(on) => updatePreferences({ slotNudges: on })}
+            trackColor={{ false: '#334155', true: '#3B82F6' }}
+          />
+        </View>
+
         <TouchableOpacity
            style={styles.engineConfigCard}
            activeOpacity={0.7}
@@ -494,6 +512,8 @@ const styles = StyleSheet.create({
   subtitle: { color: '#94A3B8', fontSize: 16 },
   engineConfigCard: { backgroundColor: '#0F172A', padding: 24, borderRadius: 20, borderWidth: 1, borderColor: '#1E293B', marginBottom: 32 },
   cardHeader: { color: '#F8FAFC', fontSize: 20, fontWeight: '700', marginBottom: 8 },
+  toggleCard: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  toggleText: { flex: 1 },
   cardDesc: { color: '#64748B', fontSize: 14, lineHeight: 22 },
   separator: { height: 1, backgroundColor: '#1E293B', marginVertical: 24 },
   seePlansButtonText: { color: '#3B82F6', fontSize: 15, fontWeight: '700', marginTop: 16 },
