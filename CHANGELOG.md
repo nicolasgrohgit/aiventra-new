@@ -5,6 +5,8 @@ All notable changes to Odys.ai are documented here. Format loosely follows
 this is still pre-release/beta.
 
 ## [Unreleased]
+
+## [0.0.44] - 2026-11-29
 ### Added — differentiation plan, phases 2–4 (`docs/differentiation-plan.md`)
 - **Overlap alerts (D1).** Creating a trip, or changing its city, dates or sharing, pushes
   "Sam will be in Lisbon Thu 3 – Fri 4 Dec, same as you" to each side that is allowed to know —
