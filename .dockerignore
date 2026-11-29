@@ -13,3 +13,4 @@ scratch
 # `gcloud run deploy --set-secrets`, never from a file in the image.
 .env
 .env*
+secrets/
