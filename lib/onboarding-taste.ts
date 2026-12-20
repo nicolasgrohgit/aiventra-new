@@ -52,18 +52,9 @@ export interface CircleNode {
 // thematically tight and meaningfully under-covered) don't get a category node and keep
 // today's pure-flat structure, per the task's explicit "skip where it doesn't cleanly cluster."
 //
-// Foodie originally got the same treatment (this was the taxonomy doc's own worked example:
-// wrapping FOOD_GENRES_CATEGORIZED's Asian/European/Americas cuisine groups as extra children
-// so `Foodie -> Asian -> Japanese/Chinese/Thai` became reachable). Reverted after live testing
-// (reported bug): Foodie's flat leaves (Street Food/Cafes/Local Markets/Festivals) are all
-// food *occasions* — how/where you eat — while Asian/European/Americas are cuisine *origins* —
-// a different classification axis entirely. Presenting both as sibling sub-circles under the
-// same "Foodie" tap reads as "these are all the same kind of choice" when they aren't, which is
-// exactly what was reported live. The cuisine leaf tags (Japanese/Chinese/Thai/Italian/French/
-// Mediterranean/Mexican/American/Brazilian) aren't lost — they're real `foodGenres` taxonomy
-// tags, so they still surface through the swipe-refine deck's leftover-domain pool (see
-// `buildSwipeCandidatePool` below) for anyone who didn't already pick something food-related in
-// the vibe picker, without forcing a mismatched drill-down into Foodie's own circle.
+// Foodie gets no category node: its own leaves are now the 9 cuisines themselves (see
+// VIBE_PRESETS), shown all at once rather than behind a European/Asian/Americas layer, which
+// would add exactly the kind of extra hidden tap the onboarding flow is trying to remove.
 const VIBE_CATEGORY_LINKS: Record<string, PreferenceCategoryGroup[]> = {
   // Culture's own name is this activity category's name; only `Galleries` overlaps today —
   // Workshops/Local Markets are net-new, museum-adjacent ways to engage with a city's culture.
@@ -91,7 +82,7 @@ function findGroup(groups: PreferenceCategoryGroup[], type: string): PreferenceC
 // Wraps one real PreferenceCategoryGroup as a CircleNode: the category itself is a parent node
 // (tags = every leaf it covers, for one-tap bulk-select, matching every other parent node's
 // behavior) whose children are that group's own leaves, individually toggleable one drill-in
-// deeper — e.g. Foodie -> Asian -> Japanese/Chinese/Thai.
+// deeper — e.g. Culture -> Arts & Culture -> Galleries/Workshops/Local Markets.
 function buildCategoryNode(vibeKey: string, color: string, group: PreferenceCategoryGroup): CircleNode {
   return {
     key: `${vibeKey}:cat:${group.type}`,
@@ -140,12 +131,11 @@ export function buildVibeTree(): CircleNode[] {
 
 // Tags are a flat, deliberately un-namespaced pool (per the task's own framing — the vibe
 // picker and swipe deck both work over "one cross-cutting pool"), and VIBE_PRESETS
-// intentionally reuses the same real tag across multiple vibes (`Festivals` seeds both
-// Foodie and Nightlife, etc). That means tag-membership alone can't tell "the user explicitly
+// intentionally reuses the same real tag across multiple vibes (`Parks` seeds both
+// Outdoors and Chill, etc). That means tag-membership alone can't tell "the user explicitly
 // picked this vibe" apart from "one of this vibe's tags happens to be selected only because a
-// *different* vibe also seeds it" — tapping Nightlife should bulk-add its whole bundle even if
-// Foodie already pulled in `Festivals`, not silently treat Nightlife as already-engaged and
-// drill in with 3 of its 4 tags still missing. `engagedKeys` (parent/vibe node keys the user
+// *different* vibe also seeds it" — picking `Parks` under Outdoors shouldn't make Chill glow as
+// if the user had opened and chosen something in it. `engagedKeys` (parent/vibe node keys the user
 // has explicitly selected or drilled into at least once) is the extra bit of state that
 // disambiguates this — leaf tag-nodes don't need it since they represent exactly one tag with
 // no aliasing problem.
@@ -192,6 +182,16 @@ export function tapNode(node: CircleNode, selectedTags: string[], engagedKeys: s
     return { selectedTags, engagedKeys }; // drill-in only, no change
   }
   return { selectedTags: selectedTags.filter(t => !node.tags.includes(t)), engagedKeys };
+}
+
+// Onboarding's vibe picker (components/ui/vibe-picker.tsx) treats a node with children
+// differently from tapNode's bulk-select: the first tap OPENS it with nothing pre-selected, so
+// the user sees its options straight away and picks what fits (product-owner call 2026-12-18 —
+// the old "first tap selects all, second tap opens" was invisible in practice). Opening records
+// the node as engaged so isNodeActive can light it once one of its own tags is picked. Leaves
+// still go through tapNode (plain toggle). The Profile editor keeps tapNode's bulk-select.
+export function openNode(node: CircleNode, engagedKeys: string[]): string[] {
+  return engagedKeys.includes(node.key) ? engagedKeys : [...engagedKeys, node.key];
 }
 
 // Walks a path of node keys (root -> ... -> current) down the tree, returning the node at

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Pressable, SafeAreaView, TextInput, ScrollView, Alert } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, TextInput, ScrollView, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/hooks/useAuth';
 import { searchCities, CityResult } from '@/lib/geocoding';
@@ -53,9 +53,11 @@ export default function OnboardingScreen() {
   // from tasteTags because the same real tag can be seeded by more than one vibe (see
   // lib/onboarding-taste.ts's isNodeActive doc comment for why this matters).
   const [engagedVibeKeys, setEngagedVibeKeys] = useState<string[]>([]);
-  // Backs the "tap anywhere outside a circle to go back" gesture below — replaces the old
-  // in-picker "‹ Back" text link, reported live as "really badly placed, I almost missed it."
+  // Step 2's bottom button reads "Done" while a vibe circle is open (closes it, back to all
+  // the circles) and "Next" at the top level — replaces the old "tap outside a circle to go
+  // back" gesture, which users never discovered.
   const vibePickerRef = useRef<VibePickerHandle>(null);
+  const [vibeDepth, setVibeDepth] = useState(0);
 
   // Computed once when entering step 4 (the swipe deck), not recomputed on every render, so
   // swiping through the deck doesn't shuffle the remaining cards' order out from under the user.
@@ -113,6 +115,9 @@ export default function OnboardingScreen() {
       updateUser({ homebase });
       setStep(2);
     } else if (step === 2) {
+      if (vibeDepth > 0) { vibePickerRef.current?.goBack(); return; }
+      // The profile has to be tailored here: recommendations have nothing to go on otherwise.
+      if (tasteTags.length === 0) return;
       setStep(3);
     } else if (step === 3) {
       setSwipeCandidates(buildSwipeCandidatePool(tasteTags, 10));
@@ -128,8 +133,8 @@ export default function OnboardingScreen() {
   // step > 1 just steps back one screen; step 1 has nowhere earlier in the flow to go back to,
   // so it defers to the router — a no-op if onboarding has no prior screen in its history (the
   // auth-gated redirect in app/_layout.tsx typically lands here directly), never a crash. Kept
-  // completely separate from step 2's own "tap outside a circle to go back" gesture below —
-  // that one only pops the vibe picker's internal drill-down path, never the onboarding step.
+  // completely separate from step 2's bottom "Done" button, which only closes the open vibe
+  // circle, never the onboarding step.
   const handleBack = () => {
     if (step > 1) setStep(step - 1);
     else router.back();
@@ -167,11 +172,7 @@ export default function OnboardingScreen() {
         ))}
       </View>
 
-      {/* Pinned above the scrollable step content, outside step 2's own Pressable wrapper below
-          — this is deliberate: it guarantees this control can never fight with, or be confused
-          for, the vibe picker's "tap outside a circle to go back" gesture, which only ever
-          fires on taps that land inside that step's own content area. This one always means
-          "leave this step," that one always means "pop one level of drill-down." */}
+      {/* Always means "leave this step"; closing an open vibe circle is the bottom "Done". */}
       <TouchableOpacity onPress={handleBack} style={styles.backButton} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
         <Text style={styles.backButtonText}>‹ Back</Text>
       </TouchableOpacity>
@@ -205,24 +206,17 @@ export default function OnboardingScreen() {
         )}
 
         {step === 2 && (
-          // Wrapping the whole step in a Pressable — rather than relying on the small
-          // in-picker "‹ Back" link this replaced — means any tap that lands outside an
-          // actual circle (empty space around/between them, or this title/subtitle text)
-          // backs out of a drilled-in vibe. A circle's own Pressable still claims its own
-          // taps first (RN's touch responder system resolves to the most specific view under
-          // the touch), so this never fights with picking/drilling into a circle — it only
-          // ever fires on genuine "outside" taps. goBack() itself no-ops (returns false) at
-          // the top level, so this is always safe to fire regardless of drill state.
-          <Pressable style={styles.stepContainer} onPress={() => vibePickerRef.current?.goBack()}>
+          <View style={styles.stepContainer}>
             <Text style={styles.title}>Pick your vibe.</Text>
-            <Text style={styles.subtitle}>Tap a circle to add it — tap it again to fine-tune what it covers. Tap outside a circle to go back. Pick as many as feel right.</Text>
+            <Text style={styles.subtitle}>Open a circle and pick what you like — as many as feel right. Pick at least one to continue.</Text>
             <VibePicker
               ref={vibePickerRef}
               selectedTags={tasteTags}
               engagedKeys={engagedVibeKeys}
               onChange={(next) => { setTasteTags(next.selectedTags); setEngagedVibeKeys(next.engagedKeys); }}
+              onDepthChange={setVibeDepth}
             />
-          </Pressable>
+          </View>
         )}
 
         {step === 3 && (
@@ -280,11 +274,21 @@ export default function OnboardingScreen() {
         )}
       </ScrollView>
 
-      {step !== 4 && (
-        <TouchableOpacity style={styles.nextButton} onPress={handleNext}>
-          <Text style={styles.nextText}>{step === TOTAL_STEPS ? 'Complete Setup' : 'Next'}</Text>
-        </TouchableOpacity>
-      )}
+      {step !== 4 && (() => {
+        const vibeOpen = step === 2 && vibeDepth > 0;
+        const blocked = step === 2 && !vibeOpen && tasteTags.length === 0;
+        const label = vibeOpen ? 'Done' : step === TOTAL_STEPS ? 'Complete Setup' : 'Next';
+        return (
+          <TouchableOpacity
+            style={[styles.nextButton, blocked && styles.nextButtonDisabled]}
+            onPress={handleNext}
+            disabled={blocked}
+            accessibilityState={{ disabled: blocked }}
+          >
+            <Text style={[styles.nextText, blocked && styles.nextTextDisabled]}>{label}</Text>
+          </TouchableOpacity>
+        );
+      })()}
     </SafeAreaView>
   );
 }
@@ -323,5 +327,7 @@ const styles = StyleSheet.create({
   optionTextActive: { color: '#3B82F6' },
 
   nextButton: { backgroundColor: '#3B82F6', paddingVertical: 18, borderRadius: 14, alignItems: 'center', marginBottom: 20 },
+  nextButtonDisabled: { backgroundColor: '#1E293B' },
   nextText: { color: '#FFF', fontSize: 18, fontWeight: 'bold' },
+  nextTextDisabled: { color: '#64748B' },
 });

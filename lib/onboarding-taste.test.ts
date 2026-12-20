@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildVibeTree, isNodeActive, shouldDrillIn, tapNode, nodeAtPath,
+  buildVibeTree, isNodeActive, shouldDrillIn, tapNode, openNode, nodeAtPath,
   mergeTagLists, domainForTag, splitTagsByDomain, getAllDomainTags, buildSwipeCandidatePool,
   CircleNode,
 } from './onboarding-taste';
@@ -77,8 +77,8 @@ describe('buildVibeTree', () => {
 
   test('nodeAtPath resolves a two-level path and returns null for a bad one', () => {
     const foodie = tree.find(n => n.key === 'foodie')!;
-    const leaf = nodeAtPath(tree, ['foodie', 'foodie:Cafes']);
-    assert.equal(leaf?.label, 'Cafes');
+    const leaf = nodeAtPath(tree, ['foodie', 'foodie:Japanese']);
+    assert.equal(leaf?.label, 'Japanese');
     assert.equal(nodeAtPath(tree, ['not-a-vibe']), null);
     assert.equal(nodeAtPath(tree, []), null);
     assert.equal(nodeAtPath(tree, ['foodie']), foodie);
@@ -88,19 +88,23 @@ describe('buildVibeTree', () => {
 describe('buildVibeTree category-level drill-down augmentation (Part 1 of the taxonomy doc)', () => {
   const tree = buildVibeTree();
 
-  test('foodie keeps only its 4 occasion leaves and gains no cuisine category nodes', () => {
-    // Regression test: Foodie's flat leaves (Street Food/Cafes/Local Markets/Festivals) are
-    // food *occasions*; Asian/European/Americas are cuisine *origins* — a different axis.
-    // Mixing cuisine-origin category nodes into Foodie's own sub-circles (as a prior pass did)
-    // was reported live as showing "choices which aren't type of food" under Foodie, so
-    // Foodie is back to a purely flat child list. The cuisine leaf tags themselves aren't
-    // gone — they still surface via the swipe-refine deck (see buildSwipeCandidatePool tests).
+  test('foodie shows exactly the 9 cuisine types, flat, and nothing else', () => {
+    // Product-owner call 2026-12-18: Foodie = cuisine types only. The occasion tags it used to
+    // hold (Street Food/Cafes/Local Markets/Festivals) were reported as "not types of food".
     const foodie = tree.find(n => n.key === 'foodie')!;
     assert.deepEqual(
       foodie.children!.map(c => c.label),
-      ['Street Food', 'Cafes', 'Local Markets', 'Festivals']
+      ['Italian', 'French', 'Mediterranean', 'Japanese', 'Chinese', 'Thai', 'Mexican', 'American', 'Brazilian']
     );
     assert.ok(foodie.children!.every(c => c.children === undefined));
+    const cuisineGroups = new Set(['European', 'Asian', 'Americas']);
+    const cuisines = new Set(FOOD_GENRES_CATEGORIZED.filter(g => cuisineGroups.has(g.type)).flatMap(g => g.activities));
+    for (const tag of foodie.tags) assert.ok(cuisines.has(tag), `${tag} is not a cuisine`);
+  });
+
+  test('Festivals is not under Foodie', () => {
+    const foodie = tree.find(n => n.key === 'foodie')!;
+    assert.ok(!foodie.tags.includes('Festivals'));
   });
 
   test('a category node (e.g. culture -> Arts & Culture) bulk-selects its whole group in one tap, like any other parent', () => {
@@ -147,84 +151,118 @@ describe('buildVibeTree category-level drill-down augmentation (Part 1 of the ta
 
 describe('tap/drill-down state machine (generic, depth-agnostic)', () => {
   const tree = buildVibeTree();
-  const foodie = tree.find(n => n.key === 'foodie')!; // tags: Street Food, Cafes, Local Markets, Festivals
+  const chill = tree.find(n => n.key === 'chill')!; // tags: Spas, Parks, Scenic Drives, Cafes
 
   test('tapping an unselected top-level node selects its whole bundle and engages it', () => {
-    const { selectedTags, engagedKeys } = tapNode(foodie, [], []);
-    assert.deepEqual(selectedTags.sort(), [...foodie.tags].sort());
-    assert.deepEqual(engagedKeys, ['foodie']);
-    assert.equal(isNodeActive(foodie, selectedTags, engagedKeys), true);
+    const { selectedTags, engagedKeys } = tapNode(chill, [], []);
+    assert.deepEqual(selectedTags.sort(), [...chill.tags].sort());
+    assert.deepEqual(engagedKeys, ['chill']);
+    assert.equal(isNodeActive(chill, selectedTags, engagedKeys), true);
   });
 
   test('tapping an already-engaged node with children drills in, state unchanged', () => {
-    const selectedTags = [...foodie.tags];
-    const engagedKeys = ['foodie'];
-    assert.equal(shouldDrillIn(foodie, selectedTags, engagedKeys), true);
-    const next = tapNode(foodie, selectedTags, engagedKeys);
+    const selectedTags = [...chill.tags];
+    const engagedKeys = ['chill'];
+    assert.equal(shouldDrillIn(chill, selectedTags, engagedKeys), true);
+    const next = tapNode(chill, selectedTags, engagedKeys);
     assert.deepEqual(next, { selectedTags, engagedKeys });
   });
 
   test('an unengaged node with children does not trigger drill-in even with all tags selected', () => {
-    // All of foodie's tags happen to be present, but it was never explicitly engaged.
-    assert.equal(shouldDrillIn(foodie, [...foodie.tags], []), false);
+    // All of chill's tags happen to be present, but it was never explicitly engaged.
+    assert.equal(shouldDrillIn(chill, [...chill.tags], []), false);
   });
 
   test('a leaf node (no children) toggles off on a second tap instead of drilling', () => {
-    const cafesLeaf = foodie.children!.find(c => c.label === 'Cafes')!;
+    const cafesLeaf = chill.children!.find(c => c.label === 'Cafes')!;
     assert.equal(shouldDrillIn(cafesLeaf, ['Cafes'], []), false);
-    const next = tapNode(cafesLeaf, ['Street Food', 'Cafes'], ['foodie']);
-    assert.deepEqual(next, { selectedTags: ['Street Food'], engagedKeys: ['foodie'] });
+    const next = tapNode(cafesLeaf, ['Spas', 'Cafes'], ['chill']);
+    assert.deepEqual(next, { selectedTags: ['Spas'], engagedKeys: ['chill'] });
   });
 
   test('a leaf node toggles on when unselected', () => {
-    const cafesLeaf = foodie.children!.find(c => c.label === 'Cafes')!;
-    const next = tapNode(cafesLeaf, ['Street Food'], ['foodie']);
-    assert.deepEqual(next, { selectedTags: ['Street Food', 'Cafes'], engagedKeys: ['foodie'] });
+    const cafesLeaf = chill.children!.find(c => c.label === 'Cafes')!;
+    const next = tapNode(cafesLeaf, ['Spas'], ['chill']);
+    assert.deepEqual(next, { selectedTags: ['Spas', 'Cafes'], engagedKeys: ['chill'] });
   });
 
   test('pruning an engaged parent down to zero of its tags drops it back to inactive', () => {
-    // Simulate the user drilling into Foodie and toggling off every sub-tag one at a time.
-    // Foodie is purely flat (no category-node children — see the fix above), so slicing to
-    // foodie.tags.length here covers every one of its children, not just a subset.
-    let selectedTags: string[] = [...foodie.tags];
-    let engagedKeys: string[] = ['foodie'];
-    const flatLeaves = foodie.children!.slice(0, foodie.tags.length);
+    // Simulate the user drilling into Chill and toggling off every sub-tag one at a time.
+    // Chill is purely flat (no category-node children), so slicing to chill.tags.length here
+    // covers every one of its children, not just a subset.
+    let selectedTags: string[] = [...chill.tags];
+    let engagedKeys: string[] = ['chill'];
+    const flatLeaves = chill.children!.slice(0, chill.tags.length);
     for (const child of flatLeaves) {
       ({ selectedTags, engagedKeys } = tapNode(child, selectedTags, engagedKeys));
     }
     assert.deepEqual(selectedTags, []);
-    assert.equal(isNodeActive(foodie, selectedTags, engagedKeys), false);
+    assert.equal(isNodeActive(chill, selectedTags, engagedKeys), false);
     // A fresh tap on the now-inactive parent re-seeds the full bundle again.
-    const reselected = tapNode(foodie, selectedTags, engagedKeys);
-    assert.deepEqual(reselected.selectedTags.sort(), [...foodie.tags].sort());
+    const reselected = tapNode(chill, selectedTags, engagedKeys);
+    assert.deepEqual(reselected.selectedTags.sort(), [...chill.tags].sort());
   });
 
   test('an engaged parent still glows after a partial prune', () => {
-    const withoutCafes = foodie.tags.filter(t => t !== 'Cafes');
-    assert.equal(isNodeActive(foodie, withoutCafes, ['foodie']), true);
+    const withoutCafes = chill.tags.filter(t => t !== 'Cafes');
+    assert.equal(isNodeActive(chill, withoutCafes, ['chill']), true);
   });
 
   test('selecting two vibes unions their tags without duplicating shared ones', () => {
-    const nightlife = tree.find(n => n.key === 'nightlife')!; // shares 'Festivals' with foodie
+    const outdoors = tree.find(n => n.key === 'outdoors')!; // shares Parks/Scenic Drives with chill
     let selectedTags: string[] = [];
     let engagedKeys: string[] = [];
-    ({ selectedTags, engagedKeys } = tapNode(foodie, selectedTags, engagedKeys));
-    ({ selectedTags, engagedKeys } = tapNode(nightlife, selectedTags, engagedKeys));
-    assert.equal(selectedTags.filter(t => t === 'Festivals').length, 1);
-    assert.equal(selectedTags.length, new Set([...foodie.tags, ...nightlife.tags]).size);
-    assert.deepEqual(engagedKeys.sort(), ['foodie', 'nightlife']);
+    ({ selectedTags, engagedKeys } = tapNode(chill, selectedTags, engagedKeys));
+    ({ selectedTags, engagedKeys } = tapNode(outdoors, selectedTags, engagedKeys));
+    assert.equal(selectedTags.filter(t => t === 'Parks').length, 1);
+    assert.equal(selectedTags.length, new Set([...chill.tags, ...outdoors.tags]).size);
+    assert.deepEqual(engagedKeys.sort(), ['chill', 'outdoors']);
   });
 
   test('a vibe sharing a tag with an already-selected vibe is not falsely shown as engaged, and bulk-selects on tap rather than drilling', () => {
-    // Regression case: selecting Foodie pulls in `Festivals`, which Nightlife also seeds.
-    // Nightlife must NOT read as already-engaged (and thus wrongly drill in) just because of
-    // that incidental tag overlap.
-    const nightlife = tree.find(n => n.key === 'nightlife')!;
-    const { selectedTags, engagedKeys } = tapNode(foodie, [], []);
-    assert.equal(isNodeActive(nightlife, selectedTags, engagedKeys), false);
-    assert.equal(shouldDrillIn(nightlife, selectedTags, engagedKeys), false);
-    const afterNightlifeTap = tapNode(nightlife, selectedTags, engagedKeys);
-    assert.deepEqual(afterNightlifeTap.selectedTags.sort(), Array.from(new Set([...foodie.tags, ...nightlife.tags])).sort());
+    // Regression case: selecting Chill pulls in `Parks`, which Outdoors also seeds. Outdoors
+    // must NOT read as already-engaged (and thus wrongly drill in) just because of that
+    // incidental tag overlap.
+    const outdoors = tree.find(n => n.key === 'outdoors')!;
+    const { selectedTags, engagedKeys } = tapNode(chill, [], []);
+    assert.equal(isNodeActive(outdoors, selectedTags, engagedKeys), false);
+    assert.equal(shouldDrillIn(outdoors, selectedTags, engagedKeys), false);
+    const afterNightlifeTap = tapNode(outdoors, selectedTags, engagedKeys);
+    assert.deepEqual(afterNightlifeTap.selectedTags.sort(), Array.from(new Set([...chill.tags, ...outdoors.tags])).sort());
+  });
+});
+
+describe('openNode (onboarding: first tap opens a circle, nothing pre-selected)', () => {
+  const tree = buildVibeTree();
+  const foodie = tree.find(n => n.key === 'foodie')!;
+
+  test('opening records the circle as engaged but selects no tags', () => {
+    const engaged = openNode(foodie, []);
+    assert.deepEqual(engaged, ['foodie']);
+    assert.equal(isNodeActive(foodie, [], engaged), false);
+  });
+
+  test('re-opening an engaged circle returns the same array (no spurious change)', () => {
+    const engaged = ['foodie'];
+    assert.equal(openNode(foodie, engaged), engaged);
+  });
+
+  test('an opened circle lights up once one of its own options is picked', () => {
+    const engaged = openNode(foodie, []);
+    const japanese = foodie.children!.find(c => c.label === 'Japanese')!;
+    const next = tapNode(japanese, [], engaged);
+    assert.deepEqual(next.selectedTags, ['Japanese']);
+    assert.equal(isNodeActive(foodie, next.selectedTags, next.engagedKeys), true);
+  });
+
+  test('picking a shared tag in one circle does not light a circle that was never opened', () => {
+    const outdoors = tree.find(n => n.key === 'outdoors')!;
+    const chill = tree.find(n => n.key === 'chill')!;
+    const engaged = openNode(outdoors, []);
+    const parks = outdoors.children!.find(c => c.label === 'Parks')!;
+    const next = tapNode(parks, [], engaged);
+    assert.equal(isNodeActive(outdoors, next.selectedTags, next.engagedKeys), true);
+    assert.equal(isNodeActive(chill, next.selectedTags, next.engagedKeys), false);
   });
 });
 

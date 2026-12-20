@@ -54,19 +54,18 @@ export const TASTE_DOMAINS: TasteDomain[] = [
 //
 // Each vibe is a curated, cross-taxonomy bundle of REAL leaf tags (verified against the three
 // *_CATEGORIZED arrays above — see lib/onboarding-taste.test.ts's taxonomy-coverage check).
-// Selecting a vibe circle adds its whole `tags` list to the user's profile in one tap; drilling
-// into a vibe exposes those same tags as individually-toggleable sub-circles so the user can
-// prune the bundle rather than being forced to keep all of it. No invented tags — every tag
+// Tapping a vibe circle opens it, showing its `tags` as individually-toggleable sub-circles with
+// none pre-selected — the user picks what fits (onboarding requires at least one pick). No invented tags — every tag
 // below is a real, already-scored leaf from FOOD/ACTIVITY/EVENT_GENRES_CATEGORIZED, per the
 // product owner's explicit instruction not to introduce a parallel taxonomy for this feature.
 //
 // Deliberate design notes, since the specific tag selection is a real product decision:
 // - Tags are intentionally reused across multiple vibes (e.g. `Scenic Drives` seeds both
-//   Outdoors & Active and Chill & Relax; `Festivals` seeds both Foodie and Nightlife). That's
+//   Outdoors & Active and Chill & Relax; `Galleries` seeds both Culture and Arts). That's
 //   fine and expected — selecting multiple vibes just unions the resulting tag pool (deduped),
 //   and the same real-world tag legitimately signals more than one persona.
-// - Not every leaf tag is reachable from a vibe (e.g. individual cuisines like `Italian`/
-//   `Japanese`, or `Bus Tours`, `Cinema`, the Sports leaves). That's by design, not an
+// - Not every leaf tag is reachable from a vibe (e.g. `Bus Tours`, `Cinema`, the Sports
+//   leaves). That's by design, not an
 //   oversight: vibes are broad personas meant to cover a lot of ground in 1-3 taps, and the
 //   capped swipe-refine deck's whole job (per docs/onboarding-redesign.md) is to catch
 //   exactly this kind of narrower, left-over preference from the gap — see
@@ -86,10 +85,13 @@ export interface VibePreset {
 
 export const VIBE_PRESETS: VibePreset[] = [
   {
-    // The doc's own worked example (Street Food / Cafes / Local Markets / Festivals) —
-    // kept verbatim since the product owner already signed off on this exact combination.
+    // Cuisine types only (product-owner call, 2026-12-18): opening Foodie should answer "what
+    // do you like to eat", nothing else. The occasion tags it used to hold (Street Food, Cafes,
+    // Local Markets, Festivals) were reported live as "not types of food"; Festivals lives under
+    // Nightlife, Local Markets under Shopping, Cafes under Chill, and Street Food can still come
+    // up in the swipe deck.
     key: 'foodie', label: 'Foodie', emoji: '🍜', color: '#F97316',
-    tags: ['Street Food', 'Cafes', 'Local Markets', 'Festivals'],
+    tags: ['Italian', 'French', 'Mediterranean', 'Japanese', 'Chinese', 'Thai', 'Mexican', 'American', 'Brazilian'],
   },
   {
     // Museums/Monuments/Galleries/Exhibitions are the obvious core; Walking Tours is included

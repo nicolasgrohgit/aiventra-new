@@ -1,8 +1,8 @@
-import React, { useMemo, useState, forwardRef, useImperativeHandle } from 'react';
+import React, { useMemo, useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {
-  buildVibeTree, isNodeActive, shouldDrillIn, tapNode, nodeAtPath, CircleNode,
+  buildVibeTree, isNodeActive, tapNode, openNode, nodeAtPath, CircleNode,
 } from '@/lib/onboarding-taste';
 
 // The "Pick your vibe" screen from docs/onboarding-redesign.md, built as the literal
@@ -24,18 +24,15 @@ interface VibePickerProps {
   selectedTags: string[];
   engagedKeys: string[];
   onChange: (next: { selectedTags: string[]; engagedKeys: string[] }) => void;
+  // How many levels deep the picker is opened (0 = all the vibe circles). The onboarding screen
+  // uses it to swap its bottom button between "Next" (top level) and "Done" (inside a circle).
+  onDepthChange?: (depth: number) => void;
 }
 
-// Exposes "go back one drill-down level" to the caller (app/onboarding.tsx), which wraps the
-// whole step's content in a Pressable so tapping anywhere that isn't a circle — not just a
-// small text link — backs out. Replaces the old in-component "‹ Back" link: live-reported as
-// "really badly placed, I almost missed it" (a 12pt-hitSlop text link floating above the
-// stage's own top edge). `path` itself stays internal/uncontrolled — this is the minimal surface
-// needed for the caller to trigger a pop, not a full controlled-component conversion.
+// Exposes "close the open circle" (go back one level) to the caller — app/onboarding.tsx wires
+// it to the bottom "Done" button. `path` itself stays internal.
 export interface VibePickerHandle {
-  // Returns true if it was actually drilled in (and so went back); false if already at the
-  // top level (nothing to do) — lets the caller's background Pressable no-op cleanly rather
-  // than needing to separately track drill state just to decide whether to call this.
+  // Returns true if a circle was open (and so went back); false if already at the top level.
   goBack: () => boolean;
 }
 
@@ -66,8 +63,10 @@ const EDGE_LAYOUT: Slot[] = [
   { left: '0%', top: '46%', size: '11%' },
   { left: '88%', top: '46%', size: '11%' },
   { left: '2%', top: '86%', size: '12%' },
-  { left: '44%', top: '88%', size: '11%' },
   { left: '86%', top: '86%', size: '12%' },
+  // Last on purpose: only 7 siblings are ever shown, so this bottom-middle slot stays unused and
+  // never sits on top of an opened circle's own options (Foodie's 9 cuisines reach the bottom).
+  { left: '44%', top: '88%', size: '11%' },
 ];
 
 const PARENT_PINNED: Slot = { left: '28%', top: '4%', size: '38%' };
@@ -94,6 +93,20 @@ const SUBCLUSTER_LAYOUTS: Record<number, Slot[]> = {
     { left: '56%', top: '48%', size: '22%' },
     { left: '16%', top: '70%', size: '22%' },
     { left: '46%', top: '72%', size: '22%' },
+  ],
+  // Foodie's 9 cuisines: a 3x3 grid under the pinned parent, kept clear of the left/right
+  // (x < 12%, x > 86%) and bottom-corner sibling slots. Vertical % is of the stage's height,
+  // which is ~1.05x its width, so a 21%-wide circle is ~20% tall.
+  9: [
+    { left: '16%', top: '40.5%', size: '21%' },
+    { left: '39.5%', top: '40.5%', size: '21%' },
+    { left: '63%', top: '40.5%', size: '21%' },
+    { left: '16%', top: '60%', size: '21%' },
+    { left: '39.5%', top: '60%', size: '21%' },
+    { left: '63%', top: '60%', size: '21%' },
+    { left: '16%', top: '79.5%', size: '21%' },
+    { left: '39.5%', top: '79.5%', size: '21%' },
+    { left: '63%', top: '79.5%', size: '21%' },
   ],
   6: [
     { left: '2%', top: '46%', size: '20%' },
@@ -145,7 +158,12 @@ function Circle({
         ]}
       >
         {!!node.emoji && <Text style={styles.emoji}>{node.emoji}</Text>}
-        <Text style={[styles.label, active && styles.labelActive, dimmed && styles.labelDimmed]} numberOfLines={2}>
+        <Text
+          style={[styles.label, active && styles.labelActive, dimmed && styles.labelDimmed]}
+          numberOfLines={2}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+        >
           {node.label}
         </Text>
         {active && !dimmed && <Text style={styles.check}>✓</Text>}
@@ -155,12 +173,14 @@ function Circle({
 }
 
 export const VibePicker = forwardRef<VibePickerHandle, VibePickerProps>(function VibePicker(
-  { selectedTags, engagedKeys, onChange }, ref
+  { selectedTags, engagedKeys, onChange, onDepthChange }, ref
 ) {
   const tree = useMemo(() => buildVibeTree(), []);
   const [path, setPath] = useState<string[]>([]);
 
   const parent = path.length > 0 ? nodeAtPath(tree, path) : null;
+
+  useEffect(() => { onDepthChange?.(path.length); }, [path.length, onDepthChange]);
 
   useImperativeHandle(ref, () => ({
     goBack: () => {
@@ -170,38 +190,19 @@ export const VibePicker = forwardRef<VibePickerHandle, VibePickerProps>(function
     }
   }), [path]);
 
-  // A tap on a node found directly in `tree` (top level) or on one of the current parent's
-  // `children` (isChildOfParent) always resolves the drill-down path by appending/replacing
-  // as appropriate. Both call through the same generic tapNode/shouldDrillIn logic either way.
+  // A circle with options opens on the first tap, nothing pre-selected (see openNode in
+  // lib/onboarding-taste.ts); a leaf toggles. `isChildOfParent` decides whether opening goes one
+  // level deeper (a category inside the opened vibe) or replaces the path (a top-level vibe, or a
+  // dimmed sibling around the edge — one tap switches straight to it).
   const handleTap = (node: CircleNode, isChildOfParent: boolean) => {
-    const result = tapNode(node, selectedTags, engagedKeys);
-    if (result.selectedTags !== selectedTags || result.engagedKeys !== engagedKeys) {
-      onChange(result);
-    }
-    if (shouldDrillIn(node, selectedTags, engagedKeys)) {
-      Haptics.selectionAsync().catch(() => {});
-      setPath(isChildOfParent ? [...path, node.key] : [node.key]);
-    } else if (!isNodeActive(node, selectedTags, engagedKeys)) {
-      Haptics.selectionAsync().catch(() => {});
-    }
-  };
-
-  // The small dimmed circles shown around the edge while already drilled into a vibe are a
-  // "switch to a different one" affordance, not a "browse casually" one — the user has already
-  // committed to explore mode by drilling into the first vibe. Reusing handleTap here would
-  // mean an unselected sibling's first tap only seeds its bundle silently (no visible change
-  // beyond a small dimmed circle's own highlight) while the view stays on the current vibe,
-  // requiring a SECOND tap on that same tiny edge circle to actually switch to it — reported
-  // live as "I can't exit to select more, I can only click next." One tap here always both
-  // selects (if needed — tapNode is a no-op on an already-active node) AND switches the
-  // drilled-in view to that sibling in the same gesture.
-  const handleEdgeSiblingTap = (node: CircleNode) => {
-    const result = tapNode(node, selectedTags, engagedKeys);
-    if (result.selectedTags !== selectedTags || result.engagedKeys !== engagedKeys) {
-      onChange(result);
-    }
     Haptics.selectionAsync().catch(() => {});
-    setPath([node.key]);
+    if (node.children && node.children.length > 0) {
+      const nextEngaged = openNode(node, engagedKeys);
+      if (nextEngaged !== engagedKeys) onChange({ selectedTags, engagedKeys: nextEngaged });
+      setPath(isChildOfParent ? [...path, node.key] : [node.key]);
+      return;
+    }
+    onChange(tapNode(node, selectedTags, engagedKeys));
   };
 
   if (!parent) {
@@ -232,11 +233,12 @@ export const VibePicker = forwardRef<VibePickerHandle, VibePickerProps>(function
           slot={EDGE_LAYOUT[i % EDGE_LAYOUT.length]}
           active={isNodeActive(node, selectedTags, engagedKeys)}
           dimmed
-          onPress={() => handleEdgeSiblingTap(node)}
+          onPress={() => handleTap(node, false)}
         />
       ))}
 
-      <Circle node={parent} slot={PARENT_PINNED} active large onPress={() => {}} />
+      {/* Lights up only once something inside it is picked — it's opened, not chosen. */}
+      <Circle node={parent} slot={PARENT_PINNED} active={isNodeActive(parent, selectedTags, engagedKeys)} large onPress={() => {}} />
 
       {children.map((child, i) => (
         <Circle
