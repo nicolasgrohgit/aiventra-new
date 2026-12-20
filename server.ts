@@ -1,3 +1,5 @@
+// Must stay the first import: Sentry has to load before the modules it instruments.
+import './instrument';
 import crypto from 'crypto';
 import express from 'express';
 import cors from 'cors';
@@ -54,12 +56,7 @@ import { confirmationClient, interpretConfirmationWithClaude } from './lib/confi
 
 dotenv.config({ quiet: true });
 
-// Error tracking is fully wired below but stays completely inert (no init, no network
-// calls, zero cost) until SENTRY_DSN is set — free-tier Sentry account is a two-minute
-// signup whenever you're ready to turn it on.
-if (process.env.SENTRY_DSN) {
-  Sentry.init({ dsn: process.env.SENTRY_DSN, tracesSampleRate: 0.1 });
-}
+// Sentry is initialised in ./instrument (first import above), inert until SENTRY_DSN is set.
 
 // Authorization is a live bearer token — never let it reach a log sink verbatim. Security
 // review ahead of the GCP migration found this logged in full in server.log's request lines
@@ -88,6 +85,12 @@ if (!JWT_SECRET) {
 // exchange a client secret would gate.
 const GOOGLE_WEB_CLIENT_ID = process.env.GOOGLE_WEB_CLIENT_ID;
 const googleOAuthClient = new OAuth2Client(GOOGLE_WEB_CLIENT_ID);
+
+// POST /api/auth/login hands out a session for whatever email address is typed: no password,
+// no verification, so anyone could sign in as anyone. Retired now that Google Sign-In works on
+// Android (2026-12-18) — it answers 410 unless ALLOW_EMAIL_LOGIN=true, which is only for a
+// local dev backend (Expo Go can't run native Google Sign-In). Never set it on Cloud Run.
+const ALLOW_EMAIL_LOGIN = process.env.ALLOW_EMAIL_LOGIN === 'true';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -331,6 +334,12 @@ function defaultPreferences() {
 
 // 1. Auth & Profiles
 app.post('/api/auth/login', strictLimiter, async (req: AuthedRequest, res: express.Response) => {
+  if (!ALLOW_EMAIL_LOGIN) {
+    return res.status(410).json({
+      error: 'Email sign-in has been retired. Please use Continue with Google.',
+      code: 'EMAIL_LOGIN_DISABLED',
+    });
+  }
   try {
     const { email, name, firstName, lastName, dob, homebase, avatarUrl, preferences } = req.body;
     if (!email) {
@@ -390,6 +399,11 @@ app.post('/api/auth/google', strictLimiter, async (req: AuthedRequest, res: expr
     }
     if (!payload?.email || !payload.sub) {
       return res.status(401).json({ error: 'Invalid Google token' });
+    }
+    // The email is what links this sign-in to an existing account below, and what friends find
+    // you by — so only trust it once Google itself has verified the address.
+    if (payload.email_verified !== true) {
+      return res.status(401).json({ error: 'Your Google account email is not verified.' });
     }
     const { sub: googleId, email } = payload;
 
@@ -455,14 +469,18 @@ app.get('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
 // isAdmin-type field is ever added). Covers every field the real client callers actually send
 // (verified against hooks/useAuth.tsx's completeOnboarding/updatePreferences/updateUser and
 // every updateUser(...) call site in app/onboarding.tsx and app/(tabs)/profile.tsx): profile
-// edits (firstName, lastName, email, dob, name, homebase), the homebase-sharing toggle
+// edits (firstName, lastName, dob, name, homebase), the homebase-sharing toggle
 // (homebaseSharedCircles), the avatar picker (avatarUrl — a client-side base64 data URI, see
 // lib/avatar.ts, deliberately camelCase and distinct from the snake_case `avatar_url` set at
 // account creation in POST /api/auth/login), and preferences (onboarding + the Profile tab's
 // preference pills). Mirrors the same explicit-allowlist pattern already used in
 // POST /api/trips / PUT /api/trips/:id above.
+// `email` is deliberately NOT here: it comes from Google Sign-In and is the account's identity
+// (POST /api/auth/google links by it, friend requests look people up by it). If it were
+// editable, someone could set theirs to another person's address before that person signs up,
+// and the other person's first Google sign-in would be linked into the wrong account.
 const USER_UPDATABLE_FIELDS = [
-  'firstName', 'lastName', 'email', 'name', 'dob', 'homebase',
+  'firstName', 'lastName', 'name', 'dob', 'homebase',
   'homebaseSharedCircles', 'freeTimeSharedCircles', 'avatarUrl', 'preferences'
 ] as const;
 
@@ -2569,6 +2587,19 @@ app.delete('/admin/api/users/:id', adminLimiter, requireAdminToken, async (req: 
     reportError(error, req, 'admin delete account failed');
     res.status(500).json({ error: 'Internal server error' });
   }
+});
+
+// Catches anything a route throws without handling (most routes catch their own and call
+// reportError above). Must come after every route.
+Sentry.setupExpressErrorHandler(app);
+
+// Last stop for an unhandled error, after Sentry has captured it: log it and answer with a plain
+// JSON 500. Without this, Express's own error page would echo the stack trace to the caller
+// whenever NODE_ENV isn't "production".
+app.use((err: any, req: AuthedRequest, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  req.log.error({ err }, 'unhandled route error');
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 app.listen(port, () => {

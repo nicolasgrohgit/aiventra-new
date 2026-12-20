@@ -65,7 +65,7 @@ export default function ProfileScreen() {
 
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [lastName, setLastName] = useState(user?.lastName || '');
-  const [email, setEmail] = useState(user?.email || '');
+  const email = user?.email || '';
   const [dob, setDob] = useState<Date>(new Date(user?.dob || '1990-01-01T12:00:00'));
   const [homebase, setHomebase] = useState(user?.homebase || '');
   // Standing "I live here" presence signal — private by default, opt-in per circle. See
@@ -266,7 +266,6 @@ export default function ProfileScreen() {
     updateUser({
       firstName,
       lastName,
-      email,
       homebase,
       homebaseSharedCircles,
       dob: dob.toISOString().split('T')[0],
@@ -352,7 +351,9 @@ export default function ProfileScreen() {
            <TextInput style={styles.input} value={lastName} onChangeText={setLastName} placeholderTextColor="#64748B" />
 
            <Text style={styles.inputLabel}>Email</Text>
-           <TextInput style={styles.input} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" placeholderTextColor="#64748B" />
+           {/* Read-only: it comes from Google Sign-In and is the account's identity (the server
+               ignores email changes — see USER_UPDATABLE_FIELDS in server.ts). */}
+           <TextInput style={[styles.input, { opacity: 0.6 }]} value={email} editable={false} placeholderTextColor="#64748B" />
 
            <Text style={styles.inputLabel}>Homebase (City)</Text>
            <View style={{ marginBottom: 20 }}>

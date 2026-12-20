@@ -9,6 +9,10 @@ import { PRIVACY_POLICY_URL } from '@/lib/api-client';
 // that hasn't set it up, rather than being present but broken.
 const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
 
+// Email-only sign-in has no verification at all (anyone could sign in as anyone), so release
+// builds only offer Google. Dev builds keep the form for Expo Go testing — see handleLogin.
+const SHOW_EMAIL_LOGIN = __DEV__;
+
 export default function LoginScreen() {
   const { login, loginWithGoogle } = useAuth();
   const [name, setName] = useState('');
@@ -21,9 +25,7 @@ export default function LoginScreen() {
     }
   }, []);
 
-  // Added alongside the email-only flow below, not replacing it (see server.ts's
-  // POST /api/auth/google comment) — each tester still needs their own distinct account
-  // either way, this is just a second way to get one.
+  // The way in. The old email-only form below is dev-builds only (see SHOW_EMAIL_LOGIN).
   const handleGoogleSignIn = async () => {
     setIsGoogleSigningIn(true);
     try {
@@ -45,13 +47,15 @@ export default function LoginScreen() {
     }
   };
 
-  // No real OAuth yet for this path (deliberately deferred for the trusted-beta phase) — but
-  // each tester needs their own distinct account, not the one hardcoded mock user every
-  // install used to share, so this collects just enough to tell people apart via the existing
-  // POST /api/auth/login flow.
-  const handleLogin = () => {
+  // Dev-only: Expo Go can't run native Google Sign-In, so a dev build keeps the old email form,
+  // which only works against a backend started with ALLOW_EMAIL_LOGIN=true (server.ts).
+  const handleLogin = async () => {
     if (!name.trim() || !email.trim()) return;
-    login({ name: name.trim(), email: email.trim().toLowerCase() });
+    try {
+      await login({ name: name.trim(), email: email.trim().toLowerCase() });
+    } catch (err: any) {
+      Alert.alert('Sign-in failed', err.message || 'Please try again.');
+    }
   };
 
   return (
@@ -75,10 +79,15 @@ export default function LoginScreen() {
               <Text style={styles.googleButtonText}>Continue with Google</Text>
             )}
           </TouchableOpacity>
-          <Text style={styles.dividerText}>or</Text>
+          {SHOW_EMAIL_LOGIN && <Text style={styles.dividerText}>or (dev builds only)</Text>}
         </>
       )}
 
+      {!GOOGLE_WEB_CLIENT_ID && !SHOW_EMAIL_LOGIN && (
+        <Text style={styles.dividerText}>Sign-in isn&apos;t configured in this build.</Text>
+      )}
+
+      {SHOW_EMAIL_LOGIN && (<>
       <TextInput
         style={styles.input}
         placeholder="Your name"
@@ -104,6 +113,7 @@ export default function LoginScreen() {
       >
         <Text style={styles.buttonText}>Continue</Text>
       </TouchableOpacity>
+      </>)}
 
       <Text style={styles.legalText}>
         Read how we handle your data in our{' '}

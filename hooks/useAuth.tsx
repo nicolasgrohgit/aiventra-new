@@ -14,7 +14,7 @@ import { interpretAccountDeletionStatus } from '@/lib/account-deletion';
 interface AuthContextType {
   user: any | null;
   hasCompletedOnboarding: boolean;
-  login: (userData: any) => void;
+  login: (userData: any) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
   logout: () => void;
   // Deletes the account on the server, then signs out. Resolves with why it didn't, if it didn't.
@@ -31,7 +31,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   user: null,
   hasCompletedOnboarding: false,
-  login: () => {},
+  login: async () => {},
   loginWithGoogle: async () => {},
   logout: () => {},
   deleteAccount: async () => ({ ok: false }),
@@ -153,10 +153,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (res.ok) {
         const { user: backendUser, token } = await res.json();
         await completeLogin(backendUser, token);
-      } else {
-        throw new Error('Failed to login via server');
+        return;
       }
-    } catch (err) {
+      // The server has retired email sign-in (server.ts's ALLOW_EMAIL_LOGIN): say so instead
+      // of quietly dropping into the offline mock account below.
+      if (res.status === 410) {
+        const body = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(body.error || 'Email sign-in is not available.'), { retired: true });
+      }
+      throw new Error('Failed to login via server');
+    } catch (err: any) {
+      if (err?.retired) throw err;
       console.warn("Backend login failed, using offline login mode:", err);
       setAuthToken(null);
       // Offline fallback
