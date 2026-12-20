@@ -6,6 +6,73 @@ this is still pre-release/beta.
 
 ## [Unreleased]
 
+## [0.0.45] - 2026-12-20
+### Fixed
+- **Android Google Sign-In ("A non-recoverable sign in failure occurred").** Root cause, found
+  from the phone's own log over `adb logcat`: Google answered `This client is restricted to
+  users within its organization` — the OAuth consent screen of project `odys-ai-508518` was
+  set to **Internal**, so only accounts inside the Google Cloud organization could sign in.
+  Switched to External in the Console; no code or build change. Confirmed working on device.
+
+### Security — Google Sign-In is now the only way in
+- **Email-only sign-in is retired.** `POST /api/auth/login` handed out a session for any
+  typed email address, with no password or verification. It now answers 410
+  `EMAIL_LOGIN_DISABLED` unless the server sets `ALLOW_EMAIL_LOGIN=true` (local dev backends
+  only — Expo Go can't run native Google Sign-In; never on Cloud Run). Release builds show only
+  "Continue with Google"; dev builds keep the email form, and a 410 now shows an error instead
+  of quietly signing into the offline mock account.
+- **The account email can no longer be changed.** `email` is out of `PUT /api/users/:id`'s
+  allowlist and read-only in Profile. Before, someone could set theirs to another person's
+  address ahead of that person signing up, and that person's first Google sign-in would have
+  been linked into the wrong account.
+- **Google sign-in requires a Google-verified email** (`email_verified`) before linking to or
+  creating an account.
+- Deploy note: existing sessions keep working (30-day token). Once the server is deployed, a
+  0.0.44 install that is signed out can only sign back in after updating — its email form
+  would fall back to the offline mock account.
+
+### Added — Sentry error tracking, switched on
+- Org `odysai-t0` (EU data region) with two projects, `odysai-app` and `odysai-server`.
+- **Server:** Sentry now starts from `instrument.ts`, loaded as `server.ts`'s first import so it
+  can hook Express, Mongo and pino. Sends errors, 10% of request traces in production (all of
+  them locally), and pino warnings/errors as Sentry Logs; `environment` (production on Cloud Run,
+  development elsewhere) and `release` (`odysai-server@<version>`). New
+  `Sentry.setupExpressErrorHandler` catches anything a route throws without handling. No IPs,
+  cookies or bodies (`sendDefaultPii: false`). `SENTRY_DSN` is live on Cloud Run (revision
+  00012, the current code) — verified end to end with a test error from a local run, which
+  arrived with a readable stack trace and the right release.
+- **App:** `EXPO_PUBLIC_SENTRY_DSN` in `eas.json`, so the next build reports crashes. Adds
+  `environment`, 10% traces in release builds (all in dev), and `console.warn`/`console.error`
+  as Sentry Logs (the offline-sync engine reports its failures that way).
+- **Readable app stack traces:** the `@sentry/react-native/expo` plugin (org/project in
+  `app.json`) and a new `metro.config.js` upload source maps during EAS builds;
+  `SENTRY_DISABLE_AUTO_UPLOAD` removed. Needs the EAS env var `SENTRY_AUTH_TOKEN`;
+  `SENTRY_ALLOW_FAILURE` keeps a missing token from failing a build (traces just stay
+  minified). `SENTRY_AUTH_TOKEN` is set in EAS (preview + production, sensitive). Privacy
+  policy and Data safety notes updated.
+
+### Security — no stack traces in server error responses
+- `server.ts` now ends with a JSON error handler (after Sentry's), so an unhandled route error
+  answers `{"error":"Internal server error"}`. Before, Express's own error page returned the
+  full stack trace in HTML, because the image never set `NODE_ENV`; the Dockerfile now sets
+  `NODE_ENV=production` too (after `npm ci`, so dev dependencies still install). Verified
+  locally: the error still reaches Sentry, the caller gets plain JSON.
+
+### Changed — onboarding "Pick your vibe"
+- **A circle opens on the first tap**, showing its options with nothing pre-selected, instead
+  of the first tap silently selecting the whole bundle and a second (undiscoverable) tap
+  opening it. Tapping a dimmed circle around the edge switches straight to it. The opened
+  circle lights up once something inside it is picked (`openNode` in
+  `lib/onboarding-taste.ts`; the Profile preference editor keeps its bulk-select).
+- **Foodie shows the 9 cuisine types and nothing else** (Italian, French, Mediterranean,
+  Japanese, Chinese, Thai, Mexican, American, Brazilian), all at once in a 3×3 cluster.
+  Street Food, Cafes, Local Markets and Festivals are gone from it — the earlier fix had
+  removed the cuisines instead of these. Festivals stays under Nightlife.
+- **A bottom "Done" button closes an open circle** and returns to all the circles; it
+  replaces the "tap outside a circle to go back" gesture. On the main circles view the button
+  is **Next**, greyed out until at least one thing is picked — onboarding now requires a
+  tailored profile.
+
 ## [0.0.44] - 2026-11-29
 ### Added — differentiation plan, phases 2–4 (`docs/differentiation-plan.md`)
 - **Overlap alerts (D1).** Creating a trip, or changing its city, dates or sharing, pushes
