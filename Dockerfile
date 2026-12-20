@@ -13,6 +13,10 @@ COPY . .
 # Cloud Run injects PORT=8080 itself at runtime; this is just a sane default for a local
 # `docker run`, not load-bearing for the actual deployment.
 ENV PORT=8080
+# Set AFTER `npm ci` on purpose: before it, npm would skip devDependencies. Tells Express it is in
+# production, so its built-in error page never includes a stack trace (server.ts also ends with
+# its own JSON error handler, so this is the second line of defense).
+ENV NODE_ENV=production
 EXPOSE 8080
 # node:20-slim ships a built-in non-root `node` user — run as that instead of root, for
 # defense-in-depth (flagged in the pre-migration security review).

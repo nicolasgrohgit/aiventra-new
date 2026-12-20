@@ -24,7 +24,7 @@ does not load.
 | --- | --- | --- |
 | Does your app collect or share any of the required user data types? | **Yes** | See the table below. |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** | Release builds talk to the Cloud Run URL over HTTPS only (`eas.json` → `EXPO_PUBLIC_API_URL`). |
-| Which methods of account creation does your app support? | **OAuth** (Google Sign-In) and **Other** — describe as "email address" | `POST /api/auth/google` and `POST /api/auth/login`. There is no password. |
+| Which methods of account creation does your app support? | **OAuth** (Google Sign-In) only | `POST /api/auth/google`. The old email-only `POST /api/auth/login` is retired (410) unless a local dev backend sets `ALLOW_EMAIL_LOGIN=true`. |
 | Delete account URL | the URL above | In-app: Profile → Delete account (`DELETE /api/users/me`). Web: the form on that page.  What stays after deletion, and for how long, is in the privacy policy's "How long we keep it": request logs (30 days), this month's trip count under an HMAC of the email (`QuotaCarryover`, expires at month end — fraud prevention, which Play allows to be retained if disclosed), Google Play's own purchase records. The RevenueCat customer is deleted (`lib/revenuecat-customer.ts`). |
 | Do you provide a way for users to request that some or all of their data is deleted without deleting their account? | **No** | Trips, events and contacts can be deleted one by one in the app, but there is no web page for it, and this question is optional. |
 
@@ -62,9 +62,9 @@ apps, Other actions, Web browsing history, Other app performance data.
 
 ### Only when Sentry is on
 
-Sentry is off until a DSN is set (see `docs/play-beta-setup.md` → "Error tracking"). If the
-build submitted to Play has `EXPO_PUBLIC_SENTRY_DSN` set, add these two rows; otherwise answer
-**No** for both.
+Sentry is ON since 2026-12-20: `EXPO_PUBLIC_SENTRY_DSN` is in `eas.json`, so every build from
+then on sends crash reports (see `docs/play-beta-setup.md` → "Error tracking (Sentry)"). Add
+these two rows.
 
 | Category → type | Collected | Ephemeral | Required / optional | Purposes |
 | --- | --- | --- | --- | --- |

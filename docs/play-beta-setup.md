@@ -140,19 +140,18 @@ you to type the email back) or **Dismiss**.
 suggestion" / "Report a problem" (problem reports carry app version and phone model). Nothing
 is emailed — `lib/mailer.ts` has no relay — so this tab is the only place it shows up.
 
-**Error tracking (optional).** Sentry is wired on both ends and off until it has a DSN:
+**Error tracking (Sentry).** Live since 2026-12-20. Org `odysai-t0` (EU data region), two
+projects: `odysai-app` (Expo app) and `odysai-server` (Express API).
 
-1. Create a free project at [sentry.io](https://sentry.io) (React Native; the same DSN can be
-   reused for the backend) and copy its DSN.
-2. App: add `"EXPO_PUBLIC_SENTRY_DSN": "<dsn>"` to `build.preview.env` in `eas.json`
-   (`production` extends it). Takes effect on the next build.
-3. Backend:
-   ```bash
-   gcloud run services update odysai-server --region us-central1 \
-     --update-env-vars SENTRY_DSN=<dsn>
-   ```
-4. Add the two "Only when Sentry is on" rows from `docs/play-data-safety.md` to the Data Safety
-   form.
-
-Stack traces will be minified: `SENTRY_DISABLE_AUTO_UPLOAD` stays `true` in `eas.json` because
-source-map upload needs a Sentry auth token and broke the EAS build without one.
+- App: `EXPO_PUBLIC_SENTRY_DSN` is in `eas.json` (`build.preview.env`; `production` extends it)
+  and in the local `.env`. Init and options: `app/_layout.tsx`.
+- Server: `SENTRY_DSN` is set on Cloud Run (from revision 00012) and in the local `.env`. Init
+  and options: `instrument.ts`, which must stay `server.ts`'s first import.
+- Readable app stack traces: the `@sentry/react-native/expo` plugin (`app.json`) and
+  `metro.config.js` upload source maps during each EAS build. The upload needs an EAS
+  environment variable `SENTRY_AUTH_TOKEN` (a Sentry *organization* token, visibility
+  "sensitive", set for the `preview` and `production` environments). `SENTRY_ALLOW_FAILURE`
+  in `eas.json` keeps a missing or expired token from failing the build: the build still
+  succeeds, its traces just stay minified. Server traces need nothing: tsx runs the
+  TypeScript source as is.
+- Data safety: add the two "Only when Sentry is on" rows from `docs/play-data-safety.md`.

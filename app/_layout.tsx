@@ -21,11 +21,20 @@ export const unstable_settings = {
 };
 
 // Stays completely inert (no init, no crash/error capture, zero cost) until
-// EXPO_PUBLIC_SENTRY_DSN is set at build time — see docs/beta-deploy.md.
+// EXPO_PUBLIC_SENTRY_DSN is set at build time (eas.json for EAS builds, .env locally). The
+// release (app id + version + build number) is filled in by the SDK itself.
 if (process.env.EXPO_PUBLIC_SENTRY_DSN) {
   Sentry.init({
     dsn: process.env.EXPO_PUBLIC_SENTRY_DSN,
-    tracesSampleRate: 0.1,
+    environment: __DEV__ ? 'development' : 'production',
+    // Every trace in dev so a test shows up at once; 10% in release builds for the free plan.
+    tracesSampleRate: __DEV__ ? 1.0 : 0.1,
+    // The sync engine reports failures with console.warn/console.error (offline-first: never
+    // thrown to the UI), so send those to Sentry Logs — otherwise they'd be invisible.
+    enableLogs: true,
+    integrations: [Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] })],
+    // No IP addresses or other personal data attached by default.
+    sendDefaultPii: false,
   });
 }
 

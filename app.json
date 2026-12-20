@@ -74,7 +74,14 @@
           "color": "#0F172A"
         }
       ],
-      "@sentry/react-native",
+      [
+        "@sentry/react-native/expo",
+        {
+          "url": "https://sentry.io/",
+          "organization": "odysai-t0",
+          "project": "odysai-app"
+        }
+      ],
       "expo-font",
       "expo-web-browser"
     ],
