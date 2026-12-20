@@ -18,7 +18,7 @@ import { getTripDaySchedule, getDeviceEventsForDateRange, expandSlotForProposals
 import { combineDateAndTimeInZone } from '@/lib/free-time';
 import { classifyImportedEvent, filterDiningConflicts } from '@/lib/calendar-signals';
 import { guessTimezoneForCity, DEVICE_TIMEZONE } from '@/lib/timezones';
-import { searchCities, CityResult } from '@/lib/geocoding';
+import { searchCities, CityResult, lookupCityTimezone } from '@/lib/geocoding';
 import { searchHotelLocation, HotelLocationResult } from '@/lib/hotel-geocoding';
 import { CircleShareSelector } from '@/components/ui/circle-share-selector';
 import { FOOD_GENRES_CATEGORIZED, ACTIVITY_GENRES_CATEGORIZED, EVENT_GENRES_CATEGORIZED } from '@/constants/preferences';
@@ -136,6 +136,11 @@ export default function TripsScreen() {
   // geographic bias for the hotel search below, so a generic hotel name can't resolve to a
   // same-named place in the wrong country.
   const [newDestinationCoords, setNewDestinationCoords] = useState<{ lat: number; lng: number } | null>(null);
+  // The picked city's IANA zone, straight from the geocoder (see lib/timezones.ts's
+  // pickCityTimezone). Null until a suggestion is picked; handleSaveTrip looks it up otherwise.
+  const [newDestinationTimezone, setNewDestinationTimezone] = useState<string | null>(null);
+  // Saving can wait on that lookup; stops a second tap meanwhile from creating the trip twice.
+  const [isSavingTrip, setIsSavingTrip] = useState(false);
 
   // "Where are you staying? (optional)" — a real geocoded anchor point (Nominatim, see
   // lib/hotel-geocoding.ts) far more precise than the city itself for "near me" distance
@@ -424,6 +429,7 @@ export default function TripsScreen() {
     setEndDate(proposal.endDate);
     setNewSharedWithCircles([]);
     setNewDestinationCoords(proposal.destinationCoords ? { ...proposal.destinationCoords } : null);
+    setNewDestinationTimezone(null);
     resetDestinationLookup();
 
     if (proposal.hotel) {
@@ -473,6 +479,8 @@ export default function TripsScreen() {
     setPasteNote(null);
     const local = parseConfirmation(text);
     let proposal: any = isCompleteParse(local) ? local : null;
+    // The server's smart reading (Claude) is Premium past one use a month (lib/ai-quota.ts).
+    let aiLimited = false;
     if (!proposal) {
       setPasteBusy(true);
       try {
@@ -481,8 +489,9 @@ export default function TripsScreen() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text }),
         });
-        if (res.ok) {
-          const body = await res.json();
+        const body = await res.json().catch(() => null);
+        aiLimited = !!body?.aiLimited;
+        if (res.ok && body) {
           proposal = { ...body, startDate: new Date(body.startDate), endDate: new Date(body.endDate) };
         }
       } catch {
@@ -493,7 +502,9 @@ export default function TripsScreen() {
     }
     proposal = proposal ?? local;
     if (!proposal) {
-      setPasteNote("Couldn't find travel dates and a place in that text.");
+      setPasteNote(aiLimited
+        ? "Couldn't find travel dates and a place in that text. This month's free smart reading is used; Premium reads more formats."
+        : "Couldn't find travel dates and a place in that text.");
       return;
     }
     applyTripProposal(proposal);
@@ -783,6 +794,7 @@ export default function TripsScreen() {
     setEndDate(new Date(Date.now() + 86400000 * 3));
     setNewSharedWithCircles([]);
     setNewDestinationCoords(null);
+    setNewDestinationTimezone(null);
     setNewHotelQuery('');
     setNewHotelSelected(null);
     resetDestinationLookup();
@@ -801,6 +813,7 @@ export default function TripsScreen() {
     const existingCity = (trip.baseLocations || []).find(b => b.source === 'city');
     const existingHotel = (trip.baseLocations || []).find(b => b.source === 'hotel');
     setNewDestinationCoords(existingCity ? { lat: existingCity.lat, lng: existingCity.lng } : null);
+    setNewDestinationTimezone(null);
     setNewHotelSelected(existingHotel ? { label: existingHotel.label, lat: existingHotel.lat, lng: existingHotel.lng } : null);
     setNewHotelQuery(existingHotel?.label || '');
     resetDestinationLookup();
@@ -816,9 +829,23 @@ export default function TripsScreen() {
     setTrips(trips.filter(t => t.id !== tripId));
   };
 
-  const handleSaveTrip = () => {
+  const handleSaveTrip = async () => {
     if (!newDestination) { Alert.alert('Missing Destination', 'Please enter a destination city, e.g. Rome.'); return; }
     if (startDate > endDate) { Alert.alert('Invalid Dates', 'The start date must be before the end date.'); return; }
+
+    // The destination's own clock: the picked suggestion's zone, else a lookup by name (a typed
+    // city, a prefilled proposal, or an edit — which also corrects trips saved before this
+    // existed), else the old 5-city list / device zone.
+    if (isSavingTrip) return;
+    setIsSavingTrip(true);
+    let timezone: string;
+    try {
+      timezone = newDestinationTimezone
+        ?? await lookupCityTimezone(newDestination, newDestinationCoords)
+        ?? guessTimezoneForCity(newDestination);
+    } finally {
+      setIsSavingTrip(false);
+    }
 
     // 'city' is the free centroid fallback (always included when we have it — costs nothing,
     // previously discarded); 'hotel' is the higher-precision anchor when the user picked one.
@@ -844,7 +871,7 @@ export default function TripsScreen() {
         destination: newDestination,
         startDate: startDate,
         endDate: endDate,
-        timezone: guessTimezoneForCity(newDestination),
+        timezone,
         sharedWithCircles: newSharedWithCircles,
         baseLocations
       } : t));
@@ -859,7 +886,7 @@ export default function TripsScreen() {
         destination: newDestination,
         startDate: startDate,
         endDate: endDate,
-        timezone: guessTimezoneForCity(newDestination),
+        timezone,
         sharedWithCircles: newSharedWithCircles,
         baseLocations
       }, ...trips]);
@@ -2026,6 +2053,7 @@ export default function TripsScreen() {
                       onPress={() => {
                         setNewDestination(`${c.name}, ${c.country}`);
                         setNewDestinationCoords({ lat: c.latitude, lng: c.longitude });
+                        setNewDestinationTimezone(c.timezone ?? null);
                         resetDestinationLookup();
                       }}
                     >
@@ -2089,8 +2117,8 @@ export default function TripsScreen() {
             </View>
 
             <View style={{ marginTop: 24 }}>
-              <TouchableOpacity style={styles.submitBtnLarge} onPress={handleSaveTrip}>
-                 <Text style={styles.submitBtnText}>{editTripId ? 'Save Changes' : 'Create Trip'}</Text>
+              <TouchableOpacity style={[styles.submitBtnLarge, isSavingTrip && { opacity: 0.6 }]} onPress={handleSaveTrip} disabled={isSavingTrip}>
+                 <Text style={styles.submitBtnText}>{isSavingTrip ? 'Saving…' : editTripId ? 'Save Changes' : 'Create Trip'}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>

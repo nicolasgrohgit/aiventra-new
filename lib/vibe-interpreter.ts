@@ -13,7 +13,6 @@ import Anthropic from '@anthropic-ai/sdk';
 import { ACTIVITY_GENRES_CATEGORIZED, EVENT_GENRES_CATEGORIZED, FOOD_GENRES_CATEGORIZED } from '../constants/preferences';
 
 export const VIBE_MAX_CHARS = 200;
-export const VIBE_FREE_DAILY_LIMIT = 10;
 export const VIBE_MODEL = 'claude-haiku-5-5';
 
 export type VibeCategory = 'Restaurant' | 'Activity';
@@ -164,7 +163,7 @@ export async function interpretWithClaude(text: string, client: MessagesClient):
 }
 
 let sharedClient: Anthropic | null = null;
-function defaultClient(): Anthropic | null {
+export function vibeClient(): Anthropic | null {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   if (!sharedClient) sharedClient = new Anthropic();
   return sharedClient;
@@ -175,7 +174,7 @@ export async function interpretVibe(
   opts: { client?: MessagesClient | null; onClaudeError?: (err: unknown) => void } = {},
 ): Promise<VibeInterpretation> {
   const keywords = interpretWithKeywords(text);
-  const client = opts.client === undefined ? defaultClient() : opts.client;
+  const client = opts.client === undefined ? vibeClient() : opts.client;
   if (!client) return keywords;
   try {
     const claude = await interpretWithClaude(text, client);
@@ -188,7 +187,3 @@ export async function interpretVibe(
   return keywords;
 }
 
-// "YYYY-MM-DD" in UTC — the bucket the free plan's daily limit counts against.
-export function vibeDayKey(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
-}

@@ -52,7 +52,7 @@ export const CHANGELOG_HISTORY = [
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
-  const { user, updatePreferences, updateUser, logout, deleteAccount } = useAuth();
+  const { user, updatePreferences, updateUser, logout, deleteAccount, restartOnboarding } = useAuth();
   // Derived from app.json rather than a second hardcoded copy, so the two can't drift apart.
   const appVersion = Constants.expoConfig?.version || CHANGELOG_HISTORY[0]?.version || '1.0.0';
 
@@ -122,6 +122,18 @@ export default function ProfileScreen() {
   const [foodGenres, setFoodGenres] = useState<string[]>(user?.preferences?.foodGenres || []);
   const [activityGenres, setActivityGenres] = useState<string[]>(user?.preferences?.activityGenres || []);
   const [eventGenres, setEventGenres] = useState<string[]>(user?.preferences?.eventGenres || []);
+  // "Launch circles again" replaces these on the account; pick the new ones up when it finishes
+  // (it re-stamps onboardingCompletedAt), or an unrelated "Save Changes" would put the old back.
+  const onboardingStamp = user?.onboardingCompletedAt;
+  useEffect(() => {
+    if (!onboardingStamp) return;
+    setDietary(user?.preferences?.dietary || []);
+    setActivityPace(user?.preferences?.activityLevel || 'Medium');
+    setFoodGenres(user?.preferences?.foodGenres || []);
+    setActivityGenres(user?.preferences?.activityGenres || []);
+    setEventGenres(user?.preferences?.eventGenres || []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onboardingStamp]);
 
   const [showDietModal, setShowDietModal] = useState(false);
   const [showFoodModal, setShowFoodModal] = useState(false);
@@ -430,10 +442,16 @@ export default function ProfileScreen() {
              wrap
            />
 
+           <View style={styles.separator} />
+
            <ConfigRowModal title="Dietary Restrictions" arrayString={dietary} openModal={() => setShowDietModal(true)} />
            <ConfigRowModal title="Restaurant Cuisines" arrayString={foodGenres} openModal={() => setShowFoodModal(true)} />
            <ConfigRowModal title="Preferred Activities" arrayString={activityGenres} openModal={() => setShowActivityModal(true)} />
            <ConfigRowModal title="Favorite Event Types" arrayString={eventGenres} openModal={() => setShowEventModal(true)} />
+
+           <TouchableOpacity style={styles.relaunchCirclesButton} onPress={restartOnboarding} activeOpacity={0.8}>
+             <Text style={styles.relaunchCirclesText}>Launch circles again</Text>
+           </TouchableOpacity>
         </View>
 
         {/* Free-window nudges (hooks/useSlotNudges.ts). Saved immediately, not with "Save
@@ -535,6 +553,8 @@ const styles = StyleSheet.create({
   toggleText: { flex: 1 },
   cardDesc: { color: '#64748B', fontSize: 14, lineHeight: 22 },
   separator: { height: 1, backgroundColor: '#1E293B', marginVertical: 24 },
+  relaunchCirclesButton: { marginTop: 16, paddingVertical: 14, borderRadius: 12, borderWidth: 1, borderColor: '#3B82F6', alignItems: 'center' },
+  relaunchCirclesText: { color: '#3B82F6', fontSize: 16, fontWeight: '600' },
   seePlansButtonText: { color: '#3B82F6', fontSize: 15, fontWeight: '700', marginTop: 16 },
   
   inputLabel: { color: '#DBEAFE', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', marginBottom: 8 },

@@ -6,6 +6,75 @@ this is still pre-release/beta.
 
 ## [Unreleased]
 
+## [0.0.46] - 2026-12-20
+### Added
+- **"Launch circles again" on Profile.** Re-opens the "Pick your vibe" circles so you can redo
+  your taste picks, then runs the rest of onboarding (home-city sharing, swipe deck, dietary and
+  pace) with your current answers filled in. The home-city step is skipped. Back on the circles
+  cancels and keeps your old picks.
+
+### Changed
+- **Free plan: 1 trip a month (was 3); more trips need Premium.** The code default is now 1,
+  and the live `freeTierMonthlyTripCap` config gets set to 1 when this version is deployed
+  (the stored value overrides the default).
+- **Claude features: 1 use a month on the free plan, unlimited on Premium.** One allowance
+  shared by the "Say it" box and "Paste a confirmation" (`lib/ai-quota.ts`, new `aiMonth`/
+  `aiCount` on User). Only requests that actually reach Claude count: the use is taken
+  atomically before the call and handed back if Claude doesn't answer. Once the allowance is
+  spent, free users get the keyword/regex matching, which stays unlimited, with a note
+  pointing to Premium. This replaces the old "10 Say-it searches a day" limit, which counted
+  keyword-only searches too. Nothing is counted while `ANTHROPIC_API_KEY` is unset.
+- Profile: a divider now separates the meal times from the dietary/taste lists.
+
+### Fixed
+- **Signing out and back in sent you through onboarding again.** The "onboarding done" flag
+  lived only on the phone and logout wiped it. The account now carries it
+  (`onboardingCompletedAt`, stamped when onboarding finishes), and sign-in reads it back via
+  `lib/onboarding-status.ts`. Accounts that onboarded before this have no stamp; they're
+  recognised by their taste picks differing from the starting defaults every new account gets.
+- **Trips outside 5 known cities ran on the phone's own clock.** A San Francisco trip created
+  in Paris planned free slots, meal windows and suggestion times on Paris time. The trip's
+  timezone now comes from the city geocoder (Open-Meteo returns each place's IANA zone; see
+  `pickCityTimezone` in `lib/timezones.ts`). That's the picked suggestion's zone, or a lookup
+  by name on save with a 4 s cap. The old 5-city list remains only as a fallback.
+  `scripts/backfill-trip-timezones.ts` corrected the existing trips on the live database
+  (9 of 18, backup taken first).
+- **Server 500 (Sentry ODYSAI-SERVER-2) when a new trip's events were fetched too early.** The
+  trip screen asked for a just-created trip's events while it still had its local `mock_…` id,
+  about 20 ms before the server's create reply. Mongoose couldn't cast that id and threw. The
+  app now skips the fetch for `mock_` ids, and the server answers 404 for any `:tripId` that
+  isn't an ObjectId (`app.param('tripId')`).
+- **Finishing onboarding wiped budget, currency and date format on the server.** It sent only
+  the onboarding fields, and the server replaces `preferences` as a whole. It now sends the
+  merged preferences.
+
+### Roadmap noted
+- **Switching Claude on (needs its own Anthropic account, not the claude.ai subscription).**
+  The server calls Claude through Anthropic's API, which is billed separately to a Claude
+  Console organization (platform.claude.com) with prepaid credits, charged per request. Max,
+  Ultra and Team claude.ai plans include some monthly API credit that can be claimed; Pro
+  doesn't. Steps when we decide to switch it on:
+  1. create a Console organization for Odys.ai;
+  2. add credit and set a spend limit;
+  3. create an API key;
+  4. put it in `secrets/` (never in chat) and set `ANTHROPIC_API_KEY` on Cloud Run.
+
+  Both features use Claude Haiku 5.5 ($0.10 / $0.50 per million input/output tokens). Rough
+  estimate: about $0.0003 a request, so about $0.30 a month if 1,000 free users each use their
+  monthly request. Check real usage in the Console once live. The free plan's 1-a-month limit
+  (`lib/ai-quota.ts`) starts counting the moment the key is set. Kept off for now (decided
+  2026-12-18).
+- **Custom connection circles (Premium).** Let a user create their own circles beyond the
+  three fixed ones (`DEFAULT_CIRCLES` in `lib/contacts.ts`: Family and Friends, Relatives,
+  Work), e.g. "Climbing crew" or "London office". Gated behind Premium: free users keep the
+  three defaults. Fits the monetization plan's "social depth" side
+  (`docs/monetization-strategy.md`). Not scheduled yet. Decided 2026-12-20:
+  - Premium allows **up to 5 custom circles**, on top of the 3 defaults;
+  - custom circles can be **renamed and deleted**;
+  - if Premium lapses, custom circles and their sharing settings are **hidden but kept**, not
+    deleted, and come back on resubscribing;
+  - the homebase and free-time sharing pickers **list custom circles too**.
+
 ## [0.0.45] - 2026-12-20
 ### Fixed
 - **Android Google Sign-In ("A non-recoverable sign in failure occurred").** Root cause, found

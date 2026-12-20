@@ -8,7 +8,7 @@ import { isPremiumEntitled } from './subscription';
 // left" — see app/(tabs)/trips.tsx). One function computes the shape both call, per
 // docs/monetization-strategy.md's "Finalized decisions" section, so the two can never drift.
 
-const DEFAULT_MONTHLY_TRIP_CAP = 3;
+const DEFAULT_MONTHLY_TRIP_CAP = 1;
 const CONFIG_KEY = 'freeTierMonthlyTripCap';
 const CACHE_TTL_MS = 60_000;
 
@@ -24,7 +24,7 @@ export function clearTripCapCache() {
   cachedCap = null;
 }
 
-// Seeds the default (3) on first read if no config document exists yet, so this feature works
+// Seeds the default (1) on first read if no config document exists yet, so this feature works
 // out of the box with no manual DB seeding step.
 export async function getMonthlyTripCap(): Promise<number> {
   const now = Date.now();

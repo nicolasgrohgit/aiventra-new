@@ -10,6 +10,7 @@ import rateLimit from 'express-rate-limit';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
 import * as Sentry from '@sentry/node';
+import mongoose from 'mongoose';
 import connectToDatabase from './lib/mongodb';
 import {
   isMealWindow, flattenPreferenceTags, buildCityDurationMatchStage, buildCityDurationQuery,
@@ -50,7 +51,8 @@ import {
   freeTimeVisibleBetween, intersectWindows, minutesOf, parseFreeWindowsPayload, serializeWindows, windowKey,
   MUTUAL_PUSH_MIN_MINUTES, type TimeWindow
 } from './lib/window-overlap';
-import { interpretVibe, normalizeVibeText, vibeDayKey, VIBE_FREE_DAILY_LIMIT } from './lib/vibe-interpreter';
+import { interpretVibe, normalizeVibeText, vibeClient } from './lib/vibe-interpreter';
+import { AI_FREE_MONTHLY_LIMIT, aiUsesRemaining, reserveAiUse, releaseAiUse } from './lib/ai-quota';
 import { isCompleteParse, normalizeConfirmationText, parseConfirmation } from './lib/confirmation-parser';
 import { confirmationClient, interpretConfirmationWithClaude } from './lib/confirmation-interpreter';
 
@@ -315,6 +317,14 @@ app.get('/health', (_req: express.Request, res: express.Response) => {
 // registered before this gate so it always reflects the process being up, not Mongo.
 app.use(requireDatabaseReady);
 
+// Every :tripId is a Mongo ObjectId. Anything else (e.g. the app's local `mock_…` id for a trip
+// whose create hasn't come back yet) can't be a trip of yours, so answer 404 here rather than
+// letting Mongoose throw a CastError that surfaces as a 500 and a Sentry issue.
+app.param('tripId', (req, res, next, tripId) => {
+  if (!mongoose.isValidObjectId(tripId)) return res.status(404).json({ error: 'Trip not found' });
+  next();
+});
+
 // REST API Endpoints
 
 // Shared between POST /api/auth/login and POST /api/auth/google — both create a brand-new
@@ -481,7 +491,8 @@ app.get('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
 // and the other person's first Google sign-in would be linked into the wrong account.
 const USER_UPDATABLE_FIELDS = [
   'firstName', 'lastName', 'name', 'dob', 'homebase',
-  'homebaseSharedCircles', 'freeTimeSharedCircles', 'avatarUrl', 'preferences'
+  'homebaseSharedCircles', 'freeTimeSharedCircles', 'avatarUrl', 'preferences',
+  'onboardingCompletedAt'
 ] as const;
 
 app.put('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.Response) => {
@@ -759,7 +770,18 @@ app.post('/api/trips/parse-confirmation', strictLimiter, authenticate, async (re
     let result = regex;
     let source: 'regex' | 'claude' = 'regex';
     const client = confirmationClient();
+    // Same monthly Claude allowance as the "Say it" box (lib/ai-quota.ts): only taken when the
+    // regex pass falls short and Claude would actually be asked.
+    let aiLimited = false;
+    let reserved = false;
     if (!isCompleteParse(regex) && client) {
+      const user = await User.findById(req.userId).select('subscription');
+      if (!isPremiumEntitled(user)) {
+        reserved = await reserveAiUse(req.userId!);
+        aiLimited = !reserved;
+      }
+    }
+    if (!isCompleteParse(regex) && client && !aiLimited) {
       try {
         const claude = await interpretConfirmationWithClaude(text, client);
         if (claude) {
@@ -774,9 +796,10 @@ app.post('/api/trips/parse-confirmation', strictLimiter, authenticate, async (re
         req.log.warn({ err: { name: err?.name, status: err?.status } }, 'confirmation interpretation fell back to regex');
       }
     }
+    if (reserved && source !== 'claude') await releaseAiUse(req.userId!);
     req.log.info({ event: 'confirmation_parsed', source, found: !!result, hasDestination: !!result?.destination }, 'confirmation parsed');
-    if (!result) return res.status(422).json({ error: 'NOTHING_FOUND' });
-    res.json({ ...result, startDate: result.startDate.toISOString(), endDate: result.endDate.toISOString(), source });
+    if (!result) return res.status(422).json({ error: 'NOTHING_FOUND', aiLimited });
+    res.json({ ...result, startDate: result.startDate.toISOString(), endDate: result.endDate.toISOString(), source, aiLimited });
   } catch (error: any) {
     reportError(error, req, 'parse confirmation failed');
     res.status(500).json({ error: 'Internal server error' });
@@ -1683,40 +1706,33 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
 // "Say it" box (docs/differentiation-plan.md, D4): free text → { tags, category, maxDistanceKm }
 // for the client to pass straight back to POST /api/recommendations (tagOverride,
 // categoryOverride, maxDistanceKm). lib/vibe-interpreter.ts: keyword matcher, plus Claude when
-// ANTHROPIC_API_KEY is set. Free plan: 10 a day (UTC); Premium unlimited. The text is neither
-// stored nor logged.
+// ANTHROPIC_API_KEY is set. Claude is Premium, with AI_FREE_MONTHLY_LIMIT uses a month on the
+// free plan (lib/ai-quota.ts); once that's used, free users get the keyword matcher, which is
+// always unlimited. The text is neither stored nor logged.
 app.post('/api/recommendations/interpret', authenticate, async (req: AuthedRequest, res: express.Response) => {
   try {
     const text = normalizeVibeText(req.body?.text);
     if (!text) return res.status(400).json({ error: 'text is required (1-200 characters)' });
-    const user = await User.findById(req.userId).select('subscription vibeDay vibeCount');
+    const user = await User.findById(req.userId).select('subscription aiMonth aiCount');
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    let remaining: number | null = null;
-    if (!isPremiumEntitled(user)) {
-      const day = vibeDayKey();
-      const sameDay = await User.updateOne(
-        { _id: req.userId, vibeDay: day, vibeCount: { $lt: VIBE_FREE_DAILY_LIMIT } },
-        { $inc: { vibeCount: 1 } }
-      );
-      let used: number;
-      if (sameDay.modifiedCount === 1) {
-        used = (user.vibeDay === day ? user.vibeCount || 0 : 0) + 1;
-      } else {
-        const newDay = await User.updateOne({ _id: req.userId, vibeDay: { $ne: day } }, { $set: { vibeDay: day, vibeCount: 1 } });
-        if (newDay.modifiedCount !== 1) {
-          return res.status(429).json({ error: 'VIBE_LIMIT_REACHED', limit: VIBE_FREE_DAILY_LIMIT });
-        }
-        used = 1;
-      }
-      remaining = Math.max(0, VIBE_FREE_DAILY_LIMIT - used);
-    }
-
+    const premium = isPremiumEntitled(user);
+    const client = vibeClient();
+    // Free plan: take a use up front (atomic, so parallel requests can't both get through) and
+    // hand it back below if Claude wasn't what answered.
+    const reserved = !!client && !premium && await reserveAiUse(req.userId!);
+    const useClaude = !!client && (premium || reserved);
     const result = await interpretVibe(text, {
+      client: useClaude ? client : null,
       onClaudeError: (err) => req.log.warn({ err: { name: (err as any)?.name, status: (err as any)?.status } }, 'vibe interpretation fell back to keywords')
     });
+    if (reserved && result.source !== 'claude') await releaseAiUse(req.userId!);
     req.log.info({ event: 'vibe_interpreted', source: result.source, tagCount: result.tags.length }, 'vibe interpreted');
-    res.json({ ...result, remaining });
+    // aiLimited: Claude is on but this free user's monthly use is spent, so this was keywords.
+    const aiLimited = !!client && !premium && !reserved;
+    const counters = reserved ? await User.findById(req.userId).select('aiMonth aiCount') : user;
+    const aiRemaining = premium || !client ? null : aiUsesRemaining(counters ?? {});
+    res.json({ ...result, aiLimited, aiRemaining, aiLimit: AI_FREE_MONTHLY_LIMIT });
   } catch (error: any) {
     reportError(error, req, 'vibe interpretation failed');
     res.status(500).json({ error: 'Internal server error' });

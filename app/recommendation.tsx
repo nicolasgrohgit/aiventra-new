@@ -159,9 +159,7 @@ export default function SuggestionsScreen() {
     const result = await interpretVibe(text);
     setSayItBusy(false);
     if (!result.ok) {
-      setSayItNote(result.limited
-        ? "That's today's 10 free searches. Premium makes them unlimited."
-        : "Couldn't read that one. Try naming a food or an activity.");
+      setSayItNote("Couldn't read that one. Try naming a food or an activity.");
       return;
     }
     if (result.tags.length === 0 && !result.category) {
@@ -170,8 +168,10 @@ export default function SuggestionsScreen() {
     }
     setVibe({ tags: result.tags, category: result.category });
     if (result.maxDistanceKm !== null) setMaxDistanceKm(result.maxDistanceKm);
-    if (result.remaining !== null && result.remaining <= 3) {
-      setSayItNote(`${result.remaining} free ${result.remaining === 1 ? 'search' : 'searches'} left today.`);
+    if (result.aiLimited) {
+      setSayItNote("Matched on keywords: this month's free smart search is used. Premium makes them unlimited.");
+    } else if (result.aiRemaining === 0) {
+      setSayItNote('That was your free smart search this month. Premium makes them unlimited.');
     }
   };
 

@@ -4,6 +4,7 @@ import { apiFetch, API_URL, setAccountGoneHandler, setAuthToken } from '@/lib/ap
 import { registerForPushNotificationsAsync } from '@/lib/push-token';
 import { identifyPurchasesUser, resetPurchasesUser } from '@/lib/purchases';
 import { interpretAccountDeletionStatus } from '@/lib/account-deletion';
+import { hasFinishedOnboarding } from '@/lib/onboarding-status';
 
 // Step 2 of the useAuth.tsx split (see docs/useauth-split-plan.md): this is now just
 // identity/session/onboarding. Trips, contacts, and events live in their own providers
@@ -20,6 +21,12 @@ interface AuthContextType {
   // Deletes the account on the server, then signs out. Resolves with why it didn't, if it didn't.
   deleteAccount: () => Promise<{ ok: boolean; message?: string }>;
   completeOnboarding: (preferences: any) => void;
+  // Profile's "Launch circles again": sends an already-onboarded user back through the circle
+  // picker. Only in memory — the stored flag stays true, so closing the app mid-way just
+  // returns them to the tabs with their old picks intact.
+  isRedoingOnboarding: boolean;
+  restartOnboarding: () => void;
+  cancelOnboardingRedo: () => void;
   updatePreferences: (newPreferences: any) => void;
   updateUser: (newUserData: any) => void;
   // Re-pulls the profile (incl. server-computed subscription/tripQuota) on demand — e.g. the
@@ -36,6 +43,9 @@ const AuthContext = createContext<AuthContextType>({
   logout: () => {},
   deleteAccount: async () => ({ ok: false }),
   completeOnboarding: () => {},
+  isRedoingOnboarding: false,
+  restartOnboarding: () => {},
+  cancelOnboardingRedo: () => {},
   updatePreferences: () => {},
   updateUser: () => {},
   refreshUser: async () => null,
@@ -48,6 +58,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isReady, setIsReady] = useState(false);
   const [user, setUser] = useState<any | null>(null);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(false);
+  const [isRedoingOnboarding, setIsRedoingOnboarding] = useState(false);
 
   const saveState = async (key: string, value: any) => {
     try {
@@ -119,8 +130,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // actually returned a real {user, token} pair — persists the session and best-effort
   // registers for push notifications, identically either way.
   const completeLogin = async (backendUser: any, token: string) => {
+    // The account remembers onboarding, not just this phone: logout wipes the local flag, so
+    // without this a returning user would be sent through onboarding again on every sign-in.
+    // Set before `user` so the redirect in app/_layout.tsx never sees the user without it.
+    const onboarded = hasFinishedOnboarding(backendUser);
+    setHasCompletedOnboarding(onboarded);
     setAuthToken(token);
     setUser(backendUser);
+    await saveState('@hasCompletedOnboarding', onboarded);
     await saveState('@user', backendUser);
     await saveState('@authToken', token);
 
@@ -215,6 +232,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = () => {
     setUser(null);
     setHasCompletedOnboarding(false);
+    setIsRedoingOnboarding(false);
     setAuthToken(null);
     AsyncStorage.removeItem('@user');
     AsyncStorage.removeItem('@hasCompletedOnboarding');
@@ -259,7 +277,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Merge rather than replace — onboarding only collects a subset of preference fields
       // (diet, pace, genre tastes); replacing wholesale would wipe out the budget/currency/
       // dateFormat defaults the server set at account creation.
-      const updatedUser = { ...user, preferences: { ...user.preferences, ...preferences } };
+      const onboardingCompletedAt = new Date().toISOString();
+      const updatedUser = { ...user, onboardingCompletedAt, preferences: { ...user.preferences, ...preferences } };
       setUser(updatedUser);
       saveState('@user', updatedUser);
 
@@ -270,15 +289,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           await apiFetch(`${API_URL}/api/users/${id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ preferences })
+            // The merged preferences, not just the onboarding subset: the server $sets
+            // `preferences` as a whole, so sending the subset wiped budget/currency/dateFormat.
+            body: JSON.stringify({ preferences: updatedUser.preferences, onboardingCompletedAt })
           });
         }
       } catch (err) {
         console.warn("Failed to save onboarding preferences to server:", err);
       }
     }
+    setIsRedoingOnboarding(false);
     setHasCompletedOnboarding(true);
     saveState('@hasCompletedOnboarding', true);
+  };
+
+  // Flipping the in-memory flag is all it takes: app/_layout.tsx's redirect then sends the user
+  // to /onboarding, and back to the tabs once it's true again.
+  const restartOnboarding = () => {
+    setIsRedoingOnboarding(true);
+    setHasCompletedOnboarding(false);
+  };
+
+  const cancelOnboardingRedo = () => {
+    setIsRedoingOnboarding(false);
+    setHasCompletedOnboarding(true);
   };
 
   const updatePreferences = async (newPreferences: any) => {
@@ -340,6 +374,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       logout,
       deleteAccount,
       completeOnboarding,
+      isRedoingOnboarding,
+      restartOnboarding,
+      cancelOnboardingRedo,
       updatePreferences,
       updateUser,
       refreshUser,

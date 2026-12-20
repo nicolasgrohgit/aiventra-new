@@ -44,10 +44,12 @@ interface EventsContextType {
     categoryOverride?: 'Restaurant' | 'Activity';
   }) => Promise<any[]>;
   // "Say it" box: free text → filters for getRecommendations (POST /api/recommendations/interpret).
-  // `limited` when the free plan's 10 a day are used up.
+  // Never blocked: once a free user's monthly Claude use is spent (lib/ai-quota.ts) the server
+  // answers with the keyword matcher and sets `aiLimited`. `aiRemaining` is null on Premium or
+  // while Claude is off.
   interpretVibe: (text: string) => Promise<
-    | { ok: true; tags: string[]; category: 'Restaurant' | 'Activity' | null; maxDistanceKm: number | null; remaining: number | null }
-    | { ok: false; limited: boolean }
+    | { ok: true; tags: string[]; category: 'Restaurant' | 'Activity' | null; maxDistanceKm: number | null; aiLimited: boolean; aiRemaining: number | null }
+    | { ok: false }
   >;
   // Circle-scoped, sharer-driven friend discovery for trip planning — see the privacy model
   // documented on GET /api/friends-nearby in server.ts. Swallows errors to [] rather than
@@ -87,6 +89,9 @@ export const useEvents = () => useContext(EventsContext);
 
 export const EventsProvider = ({ children }: { children: ReactNode }) => {
   const fetchTripEvents = async (tripId: string) => {
+    // A trip still on its local `mock_…` id (create not yet confirmed by the server) has no
+    // server-side events to fetch; asking anyway just earns a 404.
+    if (String(tripId).startsWith('mock_')) return [];
     const res = await apiFetch(`${API_URL}/api/trips/${tripId}/events`);
     if (!res.ok) throw new Error('Failed to load events for this trip');
     return res.json();
@@ -178,11 +183,10 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
       });
-      if (res.status === 429) return { ok: false as const, limited: true };
-      if (!res.ok) return { ok: false as const, limited: false };
+      if (!res.ok) return { ok: false as const };
       return { ok: true as const, ...(await res.json()) };
     } catch {
-      return { ok: false as const, limited: false };
+      return { ok: false as const };
     }
   };
 

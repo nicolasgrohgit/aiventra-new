@@ -33,8 +33,12 @@ export interface IUser extends Document {
   // by an undeclared field that stored fine but returned undefined on direct access.
   homebaseSharedCircles: string[];
   freeTimeSharedCircles: string[];
-  vibeDay?: string;
-  vibeCount?: number;
+  // Set when the user finishes onboarding (hooks/useAuth.tsx completeOnboarding), so signing
+  // in again skips it — see lib/onboarding-status.ts.
+  onboardingCompletedAt?: Date;
+  // Free plan's monthly Claude allowance (lib/ai-quota.ts): the UTC month and uses in it.
+  aiMonth?: string;
+  aiCount?: number;
   // Expo push token for this user's current device, registered client-side via
   // lib/push-token.ts (expo-notifications) and stored through the dedicated
   // POST /api/users/me/push-token endpoint below — deliberately not folded into the general
@@ -111,8 +115,9 @@ const UserSchema = new Schema<IUser>({
   freeTimeSharedCircles: { type: [String], default: [] },
   // "Say it" box usage for the free plan's daily limit (POST /api/recommendations/interpret):
   // the UTC day and how many interpretations that day. A count only — the text is never stored.
-  vibeDay: { type: String },
-  vibeCount: { type: Number, default: 0 },
+  onboardingCompletedAt: { type: Date },
+  aiMonth: { type: String },
+  aiCount: { type: Number, default: 0 },
   expoPushToken: { type: String },
   encryptedDataKey: { type: String },
   lastAppAccess: { type: Date },

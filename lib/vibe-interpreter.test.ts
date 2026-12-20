@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALL_TAGS, interpretVibe, interpretWithKeywords, normalizeVibeText, sanitizeInterpretation, vibeDayKey, VIBE_MODEL,
+  ALL_TAGS, interpretVibe, interpretWithKeywords, normalizeVibeText, sanitizeInterpretation, VIBE_MODEL,
 } from './vibe-interpreter';
 
 test('keywords: food requests', () => {
@@ -77,6 +77,3 @@ test('falls back to keywords on refusal, bad JSON, empty tags or an error', asyn
   assert.equal((await interpretVibe('tacos', { client: null })).source, 'keywords');
 });
 
-test('day key is the UTC date', () => {
-  assert.equal(vibeDayKey(new Date('2026-12-01T23:30:00Z')), '2026-12-01');
-});

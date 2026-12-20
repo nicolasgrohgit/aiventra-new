@@ -67,7 +67,8 @@ but gets there for the right reason, which matters because it changes what "free
   differentiator — this is expensive to compute and valuable, unlike a Google Places call),
   proactive alerts (push notification when an event you'd match with lands inside a trip
   window — the Metallica-in-Paris case), priority/expanded search radius, and first access
-  to Strava/Visorando route integration once built. This is a "pay for the app to work
+  to Strava/Visorando route integration once built, and custom connection circles beyond the
+  three defaults (roadmap, 2026-12-20). This is a "pay for the app to work
   harder for you," not "pay to unlock a room," framing.
 - **Affiliate/commission revenue is the second, independent stream — not a subscription
   substitute — and it should be available to free *and* paying users.** When Odys shows a
@@ -163,7 +164,7 @@ Settled after reviewing a fuller implementation/payments plan (which also covers
 Billing vs. RevenueCat vs. alternative billing, and comparable-app research — not duplicated
 here, this section only records the numbers actually decided):
 
-- **Free tier cap: 3 scheduled trips per calendar month**, not 1-active-trip-at-a-time as
+- **Free tier cap: 1 scheduled trip per calendar month** (lowered from 3 on 2026-12-20), not 1-active-trip-at-a-time as
   floated in the "Recommendation" section above — superseded by this. Deliberately a
   starting number, expected to change; must be configurable without a redeploy (a small
   Mongo config document + admin-token-gated route, not an env var, since Cloud Run needs a
@@ -185,6 +186,12 @@ here, this section only records the numbers actually decided):
 - **Estonian OÜ + EU OSS VAT question is parked** — revisit before enabling any *direct*
   (non-Play-Billing) payment path, not before standard in-app Play Billing, which keeps
   Google as merchant of record and out of Odys's own VAT-collection obligations for now.
+
+- **Claude features (2026-12-20): 1 use a month on the free plan, unlimited on Premium.** One
+  allowance shared by the "Say it" box and "Paste a confirmation" (`lib/ai-quota.ts`). Only
+  requests that actually reach Claude count; the keyword/regex fallbacks stay free and
+  unlimited, so nothing counts while `ANTHROPIC_API_KEY` is unset. This replaces the earlier
+  "10 Say-it searches a day" free limit.
 
 ## What this deliberately doesn't cover
 

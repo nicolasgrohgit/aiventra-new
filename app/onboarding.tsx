@@ -30,19 +30,22 @@ const TOTAL_STEPS = 5;
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { completeOnboarding, updateUser } = useAuth();
+  const { completeOnboarding, updateUser, user, isRedoingOnboarding, cancelOnboardingRedo } = useAuth();
+  // Profile's "Launch circles again" (restartOnboarding in hooks/useAuth.tsx): skip the home
+  // city step and start at the circles, keeping the answers that aren't about taste.
+  const redo = isRedoingOnboarding;
 
-  const [step, setStep] = useState(1);
-  const [homebase, setHomebase] = useState('');
+  const [step, setStep] = useState(redo ? 2 : 1);
+  const [homebase, setHomebase] = useState<string>(redo ? user?.homebase || '' : '');
   // "I live here" presence signal — same field/mechanic as Profile's CircleShareSelector
   // (app/(tabs)/profile.tsx), just offered once, earlier, so the "friends nearby" feature isn't
   // invisible until someone happens to find it in Profile after onboarding. Saved immediately
   // on each toggle (mirrors profile.tsx's toggleHomebaseCircle — same field, same instant-save
   // convention) rather than batched into finishOnboarding, so a skip genuinely leaves it as
   // whatever it already was (empty/private by default) with nothing left half-applied.
-  const [homebaseSharedCircles, setHomebaseSharedCircles] = useState<string[]>([]);
-  const [dietary, setDietary] = useState<string[]>([]);
-  const [activity, setActivity] = useState<string>('Medium');
+  const [homebaseSharedCircles, setHomebaseSharedCircles] = useState<string[]>(redo ? user?.homebaseSharedCircles || [] : []);
+  const [dietary, setDietary] = useState<string[]>(redo ? user?.preferences?.dietary || [] : []);
+  const [activity, setActivity] = useState<string>(redo ? user?.preferences?.activityLevel || 'Medium' : 'Medium');
 
   // The single cross-taxonomy tag pool steps 2 and 4 (vibe picker, swipe deck) both read/write
   // — per the task spec, they treat foodGenres/activityGenres/eventGenres as one flat pool,
@@ -67,7 +70,8 @@ export default function OnboardingScreen() {
   // legitimate city might not appear in a partial-query top-5 from the geocoder.
   const [citySuggestions, setCitySuggestions] = useState<CityResult[]>([]);
   const [cityQueryState, setCityQueryState] = useState<'idle' | 'checking' | 'found' | 'notfound'>('idle');
-  const [justPickedCity, setJustPickedCity] = useState(false);
+  // Already true on a redo: the city is the saved one, no need to look it up again.
+  const [justPickedCity, setJustPickedCity] = useState(redo);
 
   useEffect(() => {
     if (justPickedCity) return;
@@ -136,7 +140,10 @@ export default function OnboardingScreen() {
   // completely separate from step 2's bottom "Done" button, which only closes the open vibe
   // circle, never the onboarding step.
   const handleBack = () => {
-    if (step > 1) setStep(step - 1);
+    // A redo starts at step 2; backing out of it drops the redo and returns to the tabs (via
+    // app/_layout.tsx's redirect), leaving the old picks untouched.
+    if (redo && step === 2) cancelOnboardingRedo();
+    else if (step > 1) setStep(step - 1);
     else router.back();
   };
 
