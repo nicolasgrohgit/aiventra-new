@@ -36,4 +36,4 @@ const SuggestionSchema = new Schema<ISuggestion>({
   }
 });
 
-export default mongoose.models.Suggestion || mongoose.model<ISuggestion>('Suggestion', SuggestionSchema);
+export default (mongoose.models.Suggestion as mongoose.Model<ISuggestion>) || mongoose.model<ISuggestion>('Suggestion', SuggestionSchema);

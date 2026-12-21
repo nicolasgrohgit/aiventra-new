@@ -26,7 +26,7 @@ export function useFreeWindowSharing() {
     earliestLunchTime: user?.preferences?.earliestLunchTime,
     earliestDinnerTime: user?.preferences?.earliestDinnerTime,
   };
-  const key = JSON.stringify([sharing, mealPrefs, trips.map((t: any) => [t.id, t.startDate, t.endDate, t.timezone])]);
+  const key = JSON.stringify([sharing, mealPrefs, trips.map((t) => [t.id, t.startDate, t.endDate, t.timezone])]);
 
   useEffect(() => {
     if (!sharing) {
@@ -38,7 +38,7 @@ export function useFreeWindowSharing() {
       running.current = true;
       try {
         const now = Date.now();
-        for (const trip of trips as any[]) {
+        for (const trip of trips) {
           if (String(trip.id).startsWith('mock_') || trip.endDate.getTime() < now - 86_400_000) continue;
           const events = await fetchTripEvents(trip.id).catch(() => null);
           if (events === null) continue; // offline: try again next foreground

@@ -22,11 +22,29 @@ import { useAuth } from './useAuth';
 // urgent to the second.
 const POLL_INTERVAL_MS = 45000;
 
+// A friend request as GET /api/friend-requests/{incoming,sent} returns it: the other side's
+// account comes back populated (name/email/avatar) so the request can be shown by name.
+interface RequestAccount {
+  _id: string;
+  full_name?: string;
+  email?: string;
+  avatar_url?: string;
+}
+
+export interface FriendRequest {
+  _id: string;
+  from_user_id?: RequestAccount;
+  to_user_id?: RequestAccount;
+  circle_tag?: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt?: string;
+}
+
 interface FriendRequestsContextType {
-  sendFriendRequest: (toEmail: string, circleTag: string) => Promise<any>;
-  fetchIncomingRequests: () => Promise<any[]>;
-  fetchSentRequests: () => Promise<any[]>;
-  respondToFriendRequest: (id: string, status: 'accepted' | 'declined', circleTag?: string) => Promise<any>;
+  sendFriendRequest: (toEmail: string, circleTag: string) => Promise<FriendRequest>;
+  fetchIncomingRequests: () => Promise<FriendRequest[]>;
+  fetchSentRequests: () => Promise<FriendRequest[]>;
+  respondToFriendRequest: (id: string, status: 'accepted' | 'declined', circleTag?: string) => Promise<unknown>;
   incomingRequestCount: number;
 }
 

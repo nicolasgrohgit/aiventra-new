@@ -65,7 +65,7 @@ export default function SubscriptionScreen() {
   const { planName, statusLabel, periodEnd } = describeSubscription(user?.subscription);
   const quota = user?.tripQuota;
   const hasQuota = !isPremium && quota && quota.limit !== null;
-  const usedRatio = hasQuota ? Math.min(1, quota.used / quota.limit) : 0;
+  const usedRatio = hasQuota && quota.limit ? Math.min(1, (quota.used ?? 0) / quota.limit) : 0;
 
   useEffect(() => {
     if (!billingAvailable || isPremium) return;

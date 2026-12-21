@@ -37,22 +37,22 @@ describe('isPremiumEntitled', () => {
   });
 
   test('true for an active premium subscription', () => {
-    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'active' } } as any), true);
+    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'active'} }), true);
   });
 
   test('true during a billing-retry grace period — must not downgrade to the free cap', () => {
-    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'grace_period' } } as any), true);
+    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'grace_period'} }), true);
   });
 
   test('false once canceled with no paid period left, even if tier is still premium', () => {
-    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'canceled' } } as any), false);
+    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'canceled'} }), false);
   });
 
   test('false once expired', () => {
-    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'expired' } } as any), false);
+    assert.equal(isPremiumEntitled({ subscription: { tier: 'premium', status: 'expired'} }), false);
   });
 
   test('false for a free-tier user regardless of status', () => {
-    assert.equal(isPremiumEntitled({ subscription: { tier: 'free', status: 'active' } } as any), false);
+    assert.equal(isPremiumEntitled({ subscription: { tier: 'free', status: 'active'} }), false);
   });
 });

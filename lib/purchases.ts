@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import Purchases, { PurchasesPackage, LOG_LEVEL } from 'react-native-purchases';
+import { errorField, errorMessage } from '@/lib/errors';
 
 // Thin wrapper around RevenueCat's SDK. Inert (every call a no-op / empty result) until
 // EXPO_PUBLIC_REVENUECAT_ANDROID_KEY is set in the build env — same "works without the key,
@@ -69,9 +70,9 @@ export async function purchasePremiumPackage(pkg: PurchasesPackage): Promise<{ o
   try {
     await Purchases.purchasePackage(pkg);
     return { outcome: 'purchased' };
-  } catch (err: any) {
-    if (err?.userCancelled) return { outcome: 'cancelled' };
-    return { outcome: 'failed', message: err?.message };
+  } catch (err) {
+    if (errorField(err, 'userCancelled')) return { outcome: 'cancelled' };
+    return { outcome: 'failed', message: errorMessage(err) || undefined };
   }
 }
 
@@ -83,7 +84,7 @@ export async function restorePremiumPurchases(): Promise<{ ok: boolean; hasPremi
   try {
     const info = await Purchases.restorePurchases();
     return { ok: true, hasPremium: !!info.entitlements.active.premium };
-  } catch (err: any) {
-    return { ok: false, hasPremium: false, message: err?.message };
+  } catch (err) {
+    return { ok: false, hasPremium: false, message: errorMessage(err) || undefined };
   }
 }

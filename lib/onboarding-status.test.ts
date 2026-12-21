@@ -40,5 +40,5 @@ test('onboarding that sent only some lists still counts', () => {
 });
 
 test('no preferences at all is not onboarded', () => {
-  assert.equal(hasFinishedOnboarding({ email: 'x' }), false);
+  assert.equal(hasFinishedOnboarding({}), false);
 });

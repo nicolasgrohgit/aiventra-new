@@ -106,7 +106,7 @@ export function isTripActive(startDate: Date, endDate: Date, timezone: string = 
 // tripQuota.resetsAt / a 403's body.periodEnd) — formatted plainly, this doesn't need to be
 // fancy per the feature spec.
 export function formatTripLimitMessage(limit: number | null | undefined, periodEnd: string | null | undefined): string {
-  const limitText = typeof limit === 'number' ? `${limit} trips` : 'the free-tier limit';
+  const limitText = typeof limit === 'number' ? `${limit} ${limit === 1 ? 'trip' : 'trips'}` : 'the free-tier limit';
   const resetText = periodEnd
     ? ` It resets on ${new Date(periodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}.`
     : '';
@@ -128,3 +128,15 @@ export const toImportedCalendarEvents = (events: TripEvent[]) =>
   events
     .filter(e => e.source === 'imported')
     .map(e => ({ id: e._id, title: e.title, startTime: new Date(e.start_time), endTime: new Date(e.end_time), location: e.location, allDay: e.allDay }));
+
+// One entry of GET /api/friends-nearby (server.ts): a friend who lives in or is visiting the
+// city, plus — when both of you share free time — your mutual free windows (count for
+// everyone, the times themselves only for Premium).
+export interface NearbyFriend {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  matches: { type: 'lives_here' | 'visiting'; startDate?: string; endDate?: string }[];
+  mutualWindowCount?: number;
+  mutualWindows?: { start: string; end: string }[];
+}

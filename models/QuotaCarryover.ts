@@ -22,5 +22,4 @@ const QuotaCarryoverSchema = new Schema<IQuotaCarryover>({
 QuotaCarryoverSchema.index({ key: 1, periodStart: 1 }, { unique: true });
 QuotaCarryoverSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 
-export default mongoose.models.QuotaCarryover
-  || mongoose.model<IQuotaCarryover>('QuotaCarryover', QuotaCarryoverSchema);
+export default (mongoose.models.QuotaCarryover as mongoose.Model<IQuotaCarryover>) || mongoose.model<IQuotaCarryover>('QuotaCarryover', QuotaCarryoverSchema);

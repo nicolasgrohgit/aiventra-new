@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildVibeTree, isNodeActive, shouldDrillIn, tapNode, openNode, nodeAtPath,
+  buildVibeTree, isNodeActive, shouldDrillIn, tapNode, openNode, nodeAtPath, restoreVibeSelection,
   mergeTagLists, domainForTag, splitTagsByDomain, getAllDomainTags, buildSwipeCandidatePool,
   CircleNode,
 } from './onboarding-taste';
@@ -151,7 +151,7 @@ describe('buildVibeTree category-level drill-down augmentation (Part 1 of the ta
 
 describe('tap/drill-down state machine (generic, depth-agnostic)', () => {
   const tree = buildVibeTree();
-  const chill = tree.find(n => n.key === 'chill')!; // tags: Spas, Parks, Scenic Drives, Cafes
+  const chill = tree.find(n => n.key === 'chill')!; // tags: Spas, Parks, Cafes
 
   test('tapping an unselected top-level node selects its whole bundle and engages it', () => {
     const { selectedTags, engagedKeys } = tapNode(chill, [], []);
@@ -209,7 +209,7 @@ describe('tap/drill-down state machine (generic, depth-agnostic)', () => {
   });
 
   test('selecting two vibes unions their tags without duplicating shared ones', () => {
-    const outdoors = tree.find(n => n.key === 'outdoors')!; // shares Parks/Scenic Drives with chill
+    const outdoors = tree.find(n => n.key === 'outdoors')!; // shares Parks with chill
     let selectedTags: string[] = [];
     let engagedKeys: string[] = [];
     ({ selectedTags, engagedKeys } = tapNode(chill, selectedTags, engagedKeys));
@@ -363,5 +363,41 @@ describe('buildSwipeCandidatePool', () => {
     const pool = buildSwipeCandidatePool(['Chinese', 'Japanese', 'Thai'], 50);
     const foodTags = new Set(FOOD_GENRES_CATEGORIZED.flatMap(g => g.activities));
     assert.ok(pool.every(tag => !foodTags.has(tag)));
+  });
+});
+
+describe('restoreVibeSelection (Launch vibe circles again)', () => {
+  const tree = buildVibeTree();
+  const byKey = (key: string) => tree.find(n => n.key === key)!;
+
+  test('nothing saved: nothing lit', () => {
+    const r = restoreVibeSelection(tree, []);
+    assert.deepEqual(r, { selectedTags: [], engagedKeys: [] });
+    assert.equal(isNodeActive(byKey('foodie'), r.selectedTags, r.engagedKeys), false);
+  });
+
+  test('a saved cuisine lights Foodie and that cuisine, not unrelated vibes', () => {
+    const r = restoreVibeSelection(tree, ['Japanese']);
+    const foodie = byKey('foodie');
+    assert.equal(isNodeActive(foodie, r.selectedTags, r.engagedKeys), true);
+    const leaf = foodie.children!.find(c => c.tags[0] === 'Japanese')!;
+    assert.equal(isNodeActive(leaf, r.selectedTags, r.engagedKeys), true);
+    assert.equal(isNodeActive(byKey('outdoors'), r.selectedTags, r.engagedKeys), false);
+  });
+
+  test('a tag inside a category circle lights that category circle', () => {
+    // Same rule as live picking: the vibe itself only lights for its own flat tags (node.tags),
+    // so this checks the category circle one level down.
+    const culture = byKey('culture');
+    const category = culture.children!.find(c => c.children && c.children.length > 0)!;
+    const tag = category.tags.find(t => !culture.tags.includes(t))!;
+    const r = restoreVibeSelection(tree, [tag]);
+    assert.ok(r.engagedKeys.includes(category.key));
+    assert.equal(isNodeActive(category, r.selectedTags, r.engagedKeys), true);
+  });
+
+  test('keeps tags the circles do not show, and drops duplicates', () => {
+    const r = restoreVibeSelection(tree, ['Japanese', 'Not A Circle Tag', 'Japanese']);
+    assert.deepEqual(r.selectedTags, ['Japanese', 'Not A Circle Tag']);
   });
 });

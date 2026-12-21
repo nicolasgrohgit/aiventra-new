@@ -53,7 +53,7 @@ export function setAccountGoneHandler(handler: (() => void) | null) {
   onAccountGone = handler;
 }
 
-export const apiFetch = async (url: string, options: any = {}) => {
+export const apiFetch = async (url: string, options: RequestInit & { headers?: Record<string, string> } = {}) => {
   const res = await fetch(url, {
     ...options,
     headers: {

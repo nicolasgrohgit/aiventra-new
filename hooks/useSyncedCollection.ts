@@ -17,16 +17,18 @@ import { useAuth } from './useAuth';
 // TItem must carry `id`/`_id` the way every parsed trip/contact does (see sameEntity in
 // lib/entity-id.ts) — that's what lets diffing and URL/queue-key construction stay generic.
 
-export interface SyncedCollectionConfig<TItem extends EntityId> {
+// TRaw/TCached describe what the server and AsyncStorage hand back (both untyped JSON at
+// runtime) so each provider's parse functions can be written against a real shape.
+export interface SyncedCollectionConfig<TItem extends EntityId, TRaw = unknown, TCached = unknown> {
   storageKey: string;   // AsyncStorage key, e.g. '@trips'
   apiPath: string;      // e.g. '/api/trips' (relative to API_URL, no trailing slash)
   entityLabel: string;  // singular, e.g. 'trip' — used in mutation-queue keys and log messages
   emptyState: TItem[];  // starting state, and what a logout resets to (trips: []; contacts: MOCK_CONTACTS)
   // Revives whatever AsyncStorage's JSON.parse can't do on its own (e.g. Date fields) for one
   // cached item.
-  parseCached: (raw: any) => TItem;
+  parseCached: (raw: TCached) => TItem;
   // Normalizes a page of raw server documents into this app's client-side shape.
-  parseServer: (data: any[]) => TItem[];
+  parseServer: (data: TRaw[]) => TItem[];
   // True for a real MongoDB id worth sending a DELETE for. False for a client-only id that
   // was never synced (e.g. `mock_...`, or a locally-seeded id).
   canSyncForDelete: (id: string) => boolean;
@@ -35,8 +37,8 @@ export interface SyncedCollectionConfig<TItem extends EntityId> {
   // create), a case delete never needed to special-case.
   canSyncForUpdate?: (id: string) => boolean;
   hasChanged: (oldItem: TItem, newItem: TItem) => boolean;
-  buildCreateBody: (item: TItem, userId: string) => any;
-  buildUpdateBody: (item: TItem) => any;
+  buildCreateBody: (item: TItem, userId: string) => object;
+  buildUpdateBody: (item: TItem) => object;
   // Login-time sync only (not the post-mutation refetch): when the server has nothing yet,
   // keep whatever's already in state (contacts' demo/mock set) instead of clearing to [].
   keepStateWhenServerEmptyOnLogin?: boolean;
@@ -46,10 +48,10 @@ export interface SyncedCollectionConfig<TItem extends EntityId> {
   // shape (see useTrips.tsx's TRIP_LIMIT_REACHED handling) inspects `body` itself. Previously
   // a non-ok create response was silently swallowed by the same catch block that handles a
   // dropped connection — this is what lets a caller actually surface it instead.
-  onCreateRejected?: (item: TItem, status: number, body: any) => void;
+  onCreateRejected?: (item: TItem, status: number, body: unknown) => void;
 }
 
-export function useSyncedCollection<TItem extends EntityId>(config: SyncedCollectionConfig<TItem>) {
+export function useSyncedCollection<TItem extends EntityId, TRaw = unknown, TCached = unknown>(config: SyncedCollectionConfig<TItem, TRaw, TCached>) {
   const {
     storageKey, apiPath, entityLabel, emptyState,
     parseCached, parseServer, canSyncForDelete, hasChanged,
@@ -155,7 +157,7 @@ export function useSyncedCollection<TItem extends EntityId>(config: SyncedCollec
     // through the exact same queueMutation call keeps them equivalent from here on — including
     // flushMutationQueue's own handling of a 404 as an already-satisfied no-op rather than an
     // endless retry.
-    const performSyncedMutation = async (method: 'PUT' | 'DELETE', id: string, body?: any) => {
+    const performSyncedMutation = async (method: 'PUT' | 'DELETE', id: string, body?: object) => {
       const url = `${apiUrl}/${id}`;
       try {
         const res = await apiFetch(url, {

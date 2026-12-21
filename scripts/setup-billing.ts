@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JWT } from 'google-auth-library';
+import { errorField, errorMessage } from '../lib/errors';
 
 const ROOT = path.resolve(__dirname, '..');
 const SECRETS_DIR = path.join(ROOT, 'secrets');
@@ -88,9 +89,9 @@ function gcloud(argv: string[], opts: { mutating?: boolean; allowFail?: boolean 
   }
   try {
     return execFileSync(gcloudBin(), argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  } catch (err: any) {
+  } catch (err) {
     if (opts.allowFail) return null;
-    throw new Error(`gcloud ${argv.slice(0, 4).join(' ')} … failed:\n${err.stderr || err.message}`);
+    throw new Error(`gcloud ${argv.slice(0, 4).join(' ')} … failed:\n${errorField(err, 'stderr') || errorMessage(err)}`);
   }
 }
 
@@ -137,12 +138,12 @@ async function phaseGcp() {
     try {
       gcloud(['iam', 'service-accounts', 'keys', 'create', PLAY_KEY_PATH, '--iam-account', saEmail, '--project', project], { mutating: true });
       if (!DRY_RUN) fs.chmodSync(PLAY_KEY_PATH, 0o600);
-    } catch (err: any) {
+    } catch (err) {
       // Organizations created since 2024 enforce this by default. Lifting it is a security
       // decision for the org owner, so report it and carry on with the steps that don't need
       // the key rather than trying to override the policy from here.
       if (!DRY_RUN) fs.rmSync(PLAY_KEY_PATH, { force: true });
-      if (!/iam\.disableServiceAccountKeyCreation/.test(err.message)) throw err;
+      if (!/iam\.disableServiceAccountKeyCreation/.test(errorMessage(err))) throw err;
       keyBlocked = true;
       log('  ! blocked by the org policy iam.disableServiceAccountKeyCreation — continuing without the key');
     }
@@ -520,7 +521,7 @@ async function main() {
           await fn();
         } catch (err) {
           if (!(err instanceof Blocked)) throw err;
-          blocked.push(`${name}: ${err.message}`);
+          blocked.push(`${name}: ${errorMessage(err)}`);
         }
       }
       if (blocked.length) throw new Blocked(`\n  ${blocked.join('\n  ')}`);
@@ -533,12 +534,12 @@ async function main() {
   }
   try {
     await run();
-  } catch (err: any) {
+  } catch (err) {
     if (err instanceof Blocked) {
-      console.error(`\n■ Blocked: ${err.message}`);
+      console.error(`\n■ Blocked: ${errorMessage(err)}`);
       process.exit(3);
     }
-    console.error(`\n✗ ${err.message}`);
+    console.error(`\n✗ ${errorMessage(err)}`);
     process.exit(1);
   }
 }

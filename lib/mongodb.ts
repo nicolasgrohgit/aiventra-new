@@ -1,10 +1,14 @@
 import mongoose from 'mongoose';
 
-let cached = (global as any).mongoose;
-
-if (!cached) {
-  cached = (global as any).mongoose = { conn: null, promise: null };
+// Kept on `global` so a hot reload reuses the open connection instead of opening another.
+interface MongooseCache {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
 }
+const globalWithCache = global as typeof globalThis & { mongoose?: MongooseCache };
+
+let cached: MongooseCache = globalWithCache.mongoose ?? { conn: null, promise: null };
+globalWithCache.mongoose = cached;
 
 async function connectToDatabase() {
   if (cached.conn) {

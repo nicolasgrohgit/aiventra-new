@@ -116,9 +116,9 @@ describe('classifyImportedEvent — matchGeneric flight/lodging heuristics', () 
     const signal = classifyImportedEvent(e, ZONE);
     assert.equal(signal?.kind, 'flight');
     assert.equal(signal?.source, 'generic');
-    assert.equal((signal as any).flightNumber, 'UA934');
-    assert.equal((signal as any).from, 'JFK');
-    assert.equal((signal as any).to, 'LHR');
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).flightNumber, 'UA934');
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).from, 'JFK');
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).to, 'LHR');
   });
 
   test('a bare flight code with no keyword and no direction still partially classifies as a flight', () => {
@@ -126,15 +126,15 @@ describe('classifyImportedEvent — matchGeneric flight/lodging heuristics', () 
     const signal = classifyImportedEvent(e, ZONE);
     assert.equal(signal?.kind, 'flight');
     assert.equal(signal?.source, 'generic');
-    assert.equal((signal as any).flightNumber, 'AA100');
-    assert.equal((signal as any).from, undefined);
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).flightNumber, 'AA100');
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).from, undefined);
   });
 
   test('a non-English flight keyword ("Vol") is recognized', () => {
     const e = evt('Vol Air France AF1234 Paris to Tokyo', '09:00', '10:00');
     const signal = classifyImportedEvent(e, ZONE);
     assert.equal(signal?.kind, 'flight');
-    assert.equal((signal as any).flightNumber, 'AF1234');
+    assert.equal((signal as { flightNumber?: string; from?: string; to?: string }).flightNumber, 'AF1234');
   });
 
   test('a hotel-keyword title classifies as generic lodging', () => {

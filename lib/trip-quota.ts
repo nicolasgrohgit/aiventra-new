@@ -73,7 +73,7 @@ export interface TripQuota {
 // reject) and GET /api/users/:id (to expose the shape to the client). Premium/grace-period
 // users get an all-null shape, clearly distinguishable from a capped free user (used:0 would
 // be ambiguous with "free user, hasn't created anything yet").
-export async function getTripQuotaForUser(user: Pick<IUser, 'subscription'> & { _id: any }): Promise<TripQuota> {
+export async function getTripQuotaForUser(user: Pick<IUser, 'subscription'> & { _id: import('mongoose').Types.ObjectId | string }): Promise<TripQuota> {
   if (isPremiumEntitled(user)) {
     return { used: null, limit: null, remaining: null, resetsAt: null };
   }

@@ -8,7 +8,9 @@
 // overwrites them (the vibe picker requires at least one pick), so anything else means the user
 // already chose their own.
 
-const DEFAULT_GENRES: Record<string, string[]> = {
+type GenreKey = 'foodGenres' | 'activityGenres' | 'eventGenres';
+
+const DEFAULT_GENRES: Record<GenreKey, string[]> = {
   foodGenres: ['Italian', 'French'],
   activityGenres: ['Walking Tours', 'Museums'],
   eventGenres: ['Concerts', 'Comedy Shows'],
@@ -21,12 +23,17 @@ function sameList(a: unknown, b: string[]): boolean {
   return sorted.every((v, i) => v === expected[i]);
 }
 
-export function hasFinishedOnboarding(user: any): boolean {
+export interface OnboardingStatusUser {
+  onboardingCompletedAt?: unknown;
+  preferences?: Partial<Record<GenreKey, unknown>>;
+}
+
+export function hasFinishedOnboarding(user: OnboardingStatusUser | null | undefined): boolean {
   if (!user) return false;
   if (user.onboardingCompletedAt) return true;
   const prefs = user.preferences;
   if (!prefs) return false;
-  return Object.entries(DEFAULT_GENRES).some(([key, defaults]) =>
-    Array.isArray(prefs[key]) && !sameList(prefs[key], defaults)
+  return (Object.keys(DEFAULT_GENRES) as GenreKey[]).some((key) =>
+    Array.isArray(prefs[key]) && !sameList(prefs[key], DEFAULT_GENRES[key])
   );
 }

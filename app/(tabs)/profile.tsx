@@ -3,6 +3,7 @@ import { StyleSheet, View, ScrollView, TouchableOpacity, Text, TextInput, Alert,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import Constants from 'expo-constants';
+import * as Sentry from '@sentry/react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { ThemedText } from '@/components/themed-text';
@@ -49,6 +50,26 @@ export const CHANGELOG_HISTORY = [
     ]
   }
 ];
+
+// Hidden check that crash reports arrive readable: long-press the About card. Sends a handled
+// error (the app keeps running) whose stack trace should show this file and function by name in
+// Sentry — if it shows minified names instead, the build's source maps didn't upload.
+function sendTestErrorReport(appVersion: string): boolean {
+  if (!process.env.EXPO_PUBLIC_SENTRY_DSN) return false;
+  const error = new Error(`Odys test error report (v${appVersion})`);
+  Sentry.captureException(error, { tags: { test_report: 'true' } });
+  return true;
+}
+
+function confirmTestErrorReport(appVersion: string) {
+  Alert.alert('Send a test error report?', 'Checks that crash reports reach the developer. Nothing about you is included.', [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Send',
+      onPress: () => Alert.alert(sendTestErrorReport(appVersion) ? 'Test report sent' : 'Error reporting is off in this build'),
+    },
+  ]);
+}
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
@@ -122,7 +143,7 @@ export default function ProfileScreen() {
   const [foodGenres, setFoodGenres] = useState<string[]>(user?.preferences?.foodGenres || []);
   const [activityGenres, setActivityGenres] = useState<string[]>(user?.preferences?.activityGenres || []);
   const [eventGenres, setEventGenres] = useState<string[]>(user?.preferences?.eventGenres || []);
-  // "Launch circles again" replaces these on the account; pick the new ones up when it finishes
+  // "Launch vibe circles again" replaces these on the account; pick the new ones up when it finishes
   // (it re-stamps onboardingCompletedAt), or an unrelated "Save Changes" would put the old back.
   const onboardingStamp = user?.onboardingCompletedAt;
   useEffect(() => {
@@ -450,7 +471,7 @@ export default function ProfileScreen() {
            <ConfigRowModal title="Favorite Event Types" arrayString={eventGenres} openModal={() => setShowEventModal(true)} />
 
            <TouchableOpacity style={styles.relaunchCirclesButton} onPress={restartOnboarding} activeOpacity={0.8}>
-             <Text style={styles.relaunchCirclesText}>Launch circles again</Text>
+             <Text style={styles.relaunchCirclesText}>Launch vibe circles again</Text>
            </TouchableOpacity>
         </View>
 
@@ -476,6 +497,8 @@ export default function ProfileScreen() {
            style={styles.engineConfigCard}
            activeOpacity={0.7}
            onPress={() => setShowVersionModal(true)}
+           onLongPress={() => confirmTestErrorReport(appVersion)}
+           delayLongPress={1500}
          >
             <Text style={styles.cardHeader}>About</Text>
             <Text style={styles.cardDesc}>App Version: v{appVersion} (View Changelog)</Text>

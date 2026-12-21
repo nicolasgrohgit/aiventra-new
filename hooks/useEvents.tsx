@@ -1,6 +1,22 @@
 import React, { createContext, useContext, ReactNode } from 'react';
 import { apiFetch, API_URL } from '@/lib/api-client';
-import { InvitedTripEvent } from '@/lib/trip-types';
+import { InvitedTripEvent, NearbyFriend, TripEvent } from '@/lib/trip-types';
+import type { PlaceRecommendation } from '@/lib/recommendations';
+
+// A place as the recommendation endpoints send it: Mongo's `_id` instead of the client `id`
+// (screens map `_id` → `id`), plus `jointScore` on the joint-invite endpoint.
+export type ServerPlace = Omit<PlaceRecommendation, 'id'> & { _id: string; jointScore?: number };
+
+// Body for creating or editing an event (POST /api/trips/:tripId/events, PUT /api/events/:id).
+export interface EventPayload {
+  title?: string;
+  startTime?: string;
+  endTime?: string;
+  placeId?: string;
+  placeName?: string;
+  location?: string;
+  participantContactIds?: string[];
+}
 
 // Step 4 of the useAuth.tsx split (see docs/useauth-split-plan.md): events, next most
 // self-contained after contacts — all thin fetch wrappers, no local state, no dependency on
@@ -16,19 +32,19 @@ interface EventsContextType {
   // These throw on failure so the calling screen can show it, rather than swallowing errors —
   // events aren't cached/offline-synced like trips and contacts are, they're simple,
   // foreground, user-initiated actions.
-  fetchTripEvents: (tripId: string) => Promise<any[]>;
+  fetchTripEvents: (tripId: string) => Promise<TripEvent[]>;
   // created_by comes back populated (organizer full_name/avatar_url) — see
   // GET /api/events/invited in server.ts.
   fetchInvitedEvents: () => Promise<InvitedTripEvent[]>;
-  createEvent: (tripId: string, payload: any) => Promise<any>;
+  createEvent: (tripId: string, payload: EventPayload) => Promise<TripEvent>;
   // Opportunistic device-calendar sync — swallows errors to [] rather than throwing, same
   // reasoning as getFriendsNearby: a background nicety, not a blocking action, shouldn't
   // surface an alert if the device calendar or network hiccups.
-  importTripEvents: (tripId: string, events: { id: string; title: string; startTime: string; endTime: string; location?: string; allDay?: boolean }[]) => Promise<any[]>;
-  updateEvent: (eventId: string, payload: any) => Promise<any>;
-  respondToEvent: (eventId: string, status: 'accepted' | 'declined') => Promise<any>;
+  importTripEvents: (tripId: string, events: { id: string; title: string; startTime: string; endTime: string; location?: string; allDay?: boolean }[]) => Promise<TripEvent[]>;
+  updateEvent: (eventId: string, payload: EventPayload) => Promise<TripEvent>;
+  respondToEvent: (eventId: string, status: 'accepted' | 'declined') => Promise<TripEvent>;
   deleteEvent: (eventId: string) => Promise<void>;
-  getJointRecommendations: (eventId: string) => Promise<any[]>;
+  getJointRecommendations: (eventId: string) => Promise<ServerPlace[]>;
   getRecommendations: (params: {
     city: string; durationMinutes: number; startTimeIso: string; timezone?: string;
     // maxDistanceKm: omit for the default "near me" ceiling (see DEFAULT_MAX_DISTANCE_KM in
@@ -42,7 +58,7 @@ interface EventsContextType {
     maxDistanceKm?: number; tagOverride?: string[]; tripId?: string; anchorLat?: number; anchorLng?: number;
     // From the "say it" box (interpretVibe below): forces a restaurant or activity search.
     categoryOverride?: 'Restaurant' | 'Activity';
-  }) => Promise<any[]>;
+  }) => Promise<ServerPlace[]>;
   // "Say it" box: free text → filters for getRecommendations (POST /api/recommendations/interpret).
   // Never blocked: once a free user's monthly Claude use is spent (lib/ai-quota.ts) the server
   // answers with the keyword matcher and sets `aiLimited`. `aiRemaining` is null on Premium or
@@ -54,7 +70,7 @@ interface EventsContextType {
   // Circle-scoped, sharer-driven friend discovery for trip planning — see the privacy model
   // documented on GET /api/friends-nearby in server.ts. Swallows errors to [] rather than
   // throwing, since this is a "nice to notice" discovery layer, not a blocking action.
-  getFriendsNearby: (params: { city: string; startDate?: string; endDate?: string }) => Promise<any[]>;
+  getFriendsNearby: (params: { city: string; startDate?: string; endDate?: string }) => Promise<NearbyFriend[]>;
   // Hero photo for a trip card — the id of the highest-rated place with a real Google photo
   // for that city (see GET /api/places/city-photo in server.ts), fed into the existing
   // placePhotoUri()/photo-proxy pattern. Swallows errors to null, same "background nicety"
@@ -64,7 +80,7 @@ interface EventsContextType {
   // /api/recommendations entry. Lets trips.tsx render a scheduled event's place even when it
   // isn't already sitting in that slot's cached recommendations — see the fallback effect in
   // trips.tsx for why that happens. Swallows errors to null, same reasoning as getCityPhoto.
-  getPlaceById: (placeId: string) => Promise<any | null>;
+  getPlaceById: (placeId: string) => Promise<ServerPlace | null>;
 }
 
 const notReady = () => { throw new Error('EventsProvider not mounted'); };
@@ -103,7 +119,7 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
     return res.json();
   };
 
-  const createEvent = async (tripId: string, payload: any) => {
+  const createEvent = async (tripId: string, payload: EventPayload) => {
     const res = await apiFetch(`${API_URL}/api/trips/${tripId}/events`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -132,7 +148,7 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const updateEvent = async (eventId: string, payload: any) => {
+  const updateEvent = async (eventId: string, payload: EventPayload) => {
     const res = await apiFetch(`${API_URL}/api/events/${eventId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -217,7 +233,7 @@ export const EventsProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const getPlaceById = async (placeId: string): Promise<any | null> => {
+  const getPlaceById = async (placeId: string): Promise<ServerPlace | null> => {
     try {
       const res = await apiFetch(`${API_URL}/api/places/${placeId}`);
       if (!res.ok) return null;

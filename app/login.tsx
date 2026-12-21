@@ -3,6 +3,7 @@ import { Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Pl
 import { GoogleSignin, isSuccessResponse, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
 import { useAuth } from '@/hooks/useAuth';
 import { PRIVACY_POLICY_URL } from '@/lib/api-client';
+import { errorMessage } from '@/lib/errors';
 
 // Only truthy in a build that actually has this configured (see .env.example's
 // EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) — lets the button disappear cleanly in any environment
@@ -35,13 +36,13 @@ export default function LoginScreen() {
       const idToken = response.data.idToken;
       if (!idToken) throw new Error('Google did not return an ID token');
       await loginWithGoogle(idToken);
-    } catch (err: any) {
+    } catch (err) {
       // A cancel/dismiss (user closing the account picker) isn't a real error — the same
       // "just let them try again" treatment as the isSuccessResponse check above.
       if (isErrorWithCode(err) && (err.code === statusCodes.SIGN_IN_CANCELLED || err.code === statusCodes.IN_PROGRESS)) {
         return;
       }
-      Alert.alert('Google sign-in failed', err.message || 'Please try again.');
+      Alert.alert('Google sign-in failed', errorMessage(err, 'Please try again.'));
     } finally {
       setIsGoogleSigningIn(false);
     }
@@ -53,8 +54,8 @@ export default function LoginScreen() {
     if (!name.trim() || !email.trim()) return;
     try {
       await login({ name: name.trim(), email: email.trim().toLowerCase() });
-    } catch (err: any) {
-      Alert.alert('Sign-in failed', err.message || 'Please try again.');
+    } catch (err) {
+      Alert.alert('Sign-in failed', errorMessage(err, 'Please try again.'));
     }
   };
 

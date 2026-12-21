@@ -30,7 +30,7 @@ export function useSlotNudges() {
     earliestDinnerTime: user?.preferences?.earliestDinnerTime,
   };
   // Stable dependency for the effect below, without re-running on every render.
-  const key = JSON.stringify([enabled, premium, homebase, mealPrefs, trips.map((t: any) => [t.id, t.startDate, t.endDate, t.timezone, t.dismissedSlots])]);
+  const key = JSON.stringify([enabled, premium, homebase, mealPrefs, trips.map((t) => [t.id, t.startDate, t.endDate, t.timezone, t.dismissedSlots])]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -51,7 +51,7 @@ export function useSlotNudges() {
         const now = new Date();
         const horizonEnd = now.getTime() + 3 * 86_400_000;
         const nudges: SlotNudge[] = [];
-        for (const trip of trips as any[]) {
+        for (const trip of trips) {
           if (String(trip.id).startsWith('mock_')) continue;
           if (trip.endDate.getTime() < now.getTime() - 86_400_000 || trip.startDate.getTime() > horizonEnd) continue;
           // A trip to your own city gets no "what to do here" proposals, so no nudges either.
@@ -64,7 +64,7 @@ export function useSlotNudges() {
         for (const n of nudges) {
           await Notifications.scheduleNotificationAsync({
             identifier: n.identifier,
-            content: { title: n.title, body: n.body, data: n.data as any },
+            content: { title: n.title, body: n.body, data: { ...n.data } },
             trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: n.fireAt },
           });
         }

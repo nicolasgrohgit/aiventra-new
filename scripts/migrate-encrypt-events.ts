@@ -59,10 +59,10 @@ async function main() {
     }
 
     const fieldsNeedingEncryption = FIELDS.filter((f) => {
-      const value = (event as any)[f];
+      const value = event[f];
       return typeof value === 'string' && value.length > 0 && !isEncryptedValue(value);
     });
-    const fieldsAlreadyEncrypted = FIELDS.filter((f) => isEncryptedValue((event as any)[f]));
+    const fieldsAlreadyEncrypted = FIELDS.filter((f) => isEncryptedValue(event[f]));
 
     if (fieldsNeedingEncryption.length === 0) {
       if (fieldsAlreadyEncrypted.length > 0) alreadyDone++;
@@ -85,7 +85,7 @@ async function main() {
 
       const update: Record<string, string> = {};
       for (const field of fieldsNeedingEncryption) {
-        update[field] = encryptWithKey((event as any)[field], dataKey);
+        update[field] = encryptWithKey(event[field]!, dataKey);
       }
 
       console.log(`${dryRun ? '[dry-run] would migrate' : 'Migrating'} event ${event._id} (fields: ${fieldsNeedingEncryption.join(', ')})`);

@@ -89,4 +89,4 @@ PlaceSchema.index({ location: '2dsphere' });
 // absent-field documents from the constraint entirely).
 PlaceSchema.index({ googlePlaceId: 1 }, { unique: true, sparse: true });
 
-export default mongoose.models.Place || mongoose.model<IPlace>('Place', PlaceSchema);
+export default (mongoose.models.Place as mongoose.Model<IPlace>) || mongoose.model<IPlace>('Place', PlaceSchema);

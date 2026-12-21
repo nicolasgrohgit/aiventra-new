@@ -54,18 +54,18 @@ function InitialLayout() {
     if (!isMounted || !rootNavigationState?.key || !isReady) return;
 
     // Evaluate the route segment group the user is attempting to reach
-    const inAuthGroup = segments[0] === ('login' as any);
-    const inOnboardingGroup = segments[0] === ('onboarding' as any);
+    const inAuthGroup = segments[0] === 'login';
+    const inOnboardingGroup = segments[0] === 'onboarding';
 
     // Using a micro-timeout pushes the redirect to the end of the JS event loop
     // guaranteeing the Stack navigator is fully rendered natively before we attempt routing.
     setTimeout(() => {
       if (!user && !inAuthGroup) {
-        router.replace('/login' as any);
+        router.replace('/login');
       } else if (user && !hasCompletedOnboarding && !inOnboardingGroup) {
-        router.replace('/onboarding' as any);
+        router.replace('/onboarding');
       } else if (user && hasCompletedOnboarding && (inAuthGroup || inOnboardingGroup)) {
-        router.replace('/(tabs)' as any);
+        router.replace('/(tabs)');
       }
     }, 10);
   }, [user, hasCompletedOnboarding, segments, rootNavigationState?.key, isMounted, isReady, router]);

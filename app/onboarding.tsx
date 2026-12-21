@@ -6,7 +6,7 @@ import { searchCities, CityResult } from '@/lib/geocoding';
 import { VibePicker, VibePickerHandle } from '@/components/ui/vibe-picker';
 import { SwipeDeck } from '@/components/ui/swipe-deck';
 import { CircleShareSelector } from '@/components/ui/circle-share-selector';
-import { buildSwipeCandidatePool, splitTagsByDomain } from '@/lib/onboarding-taste';
+import { buildSwipeCandidatePool, splitTagsByDomain, buildVibeTree, restoreVibeSelection } from '@/lib/onboarding-taste';
 
 export const COMMON_DIETS = ['Vegetarian', 'Vegan', 'Halal', 'Kosher', 'Gluten-Free', 'Keto', 'Nut-Free'];
 
@@ -31,7 +31,7 @@ const TOTAL_STEPS = 5;
 export default function OnboardingScreen() {
   const router = useRouter();
   const { completeOnboarding, updateUser, user, isRedoingOnboarding, cancelOnboardingRedo } = useAuth();
-  // Profile's "Launch circles again" (restartOnboarding in hooks/useAuth.tsx): skip the home
+  // Profile's "Launch vibe circles again" (restartOnboarding in hooks/useAuth.tsx): skip the home
   // city step and start at the circles, keeping the answers that aren't about taste.
   const redo = isRedoingOnboarding;
 
@@ -51,11 +51,20 @@ export default function OnboardingScreen() {
   // — per the task spec, they treat foodGenres/activityGenres/eventGenres as one flat pool,
   // only split back into the three separate buckets completeOnboarding() expects at the very
   // end (see finishOnboarding below).
-  const [tasteTags, setTasteTags] = useState<string[]>([]);
+  // A redo opens the circles showing the account's current picks (restoreVibeSelection), not
+  // blank; first-time onboarding starts with nothing ticked.
+  const [restored] = useState(() => redo
+    ? restoreVibeSelection(buildVibeTree(), [
+        ...(user?.preferences?.foodGenres || []),
+        ...(user?.preferences?.activityGenres || []),
+        ...(user?.preferences?.eventGenres || []),
+      ])
+    : { selectedTags: [], engagedKeys: [] });
+  const [tasteTags, setTasteTags] = useState<string[]>(restored.selectedTags);
   // Which vibe circles the user has explicitly selected/drilled into — tracked separately
   // from tasteTags because the same real tag can be seeded by more than one vibe (see
   // lib/onboarding-taste.ts's isNodeActive doc comment for why this matters).
-  const [engagedVibeKeys, setEngagedVibeKeys] = useState<string[]>([]);
+  const [engagedVibeKeys, setEngagedVibeKeys] = useState<string[]>(restored.engagedKeys);
   // Step 2's bottom button reads "Done" while a vibe circle is open (closes it, back to all
   // the circles) and "Next" at the top level — replaces the old "tap outside a circle to go
   // back" gesture, which users never discovered.
@@ -110,7 +119,7 @@ export default function OnboardingScreen() {
       activityGenres,
       eventGenres,
     });
-    router.replace('/(tabs)' as any);
+    router.replace('/(tabs)');
   };
 
   const handleNext = () => {

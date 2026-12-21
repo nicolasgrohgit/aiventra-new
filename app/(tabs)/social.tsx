@@ -1,40 +1,42 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { StyleSheet, View, ScrollView, TouchableOpacity, Text, Platform, Modal, TextInput, Alert, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { ThemedText } from '@/components/themed-text';
-import { DEFAULT_CIRCLES, getContactsByCircle, Contact } from '@/lib/contacts';
+import { getContactsByCircle, Contact } from '@/lib/contacts';
+import { MAX_CUSTOM_CIRCLES, normalizeCircleName } from '@/lib/circles';
+import { useCircles } from '@/hooks/useCircles';
+import { CircleNameModal } from '@/components/social/circle-name-modal';
+import { useRouter } from 'expo-router';
+import { isPremiumEntitled } from '@/lib/subscription';
 import { useContacts } from '@/hooks/useContacts';
 import { useAuth } from '@/hooks/useAuth';
-import { useFriendRequests } from '@/hooks/useFriendRequests';
+import { useFriendRequests, type FriendRequest } from '@/hooks/useFriendRequests';
 import { useEvents } from '@/hooks/useEvents';
 import { darkActionSheetStyle } from '@/components/ui/dark-action-sheet-style';
+import { errorMessage } from '@/lib/errors';
+import type { NearbyFriend } from '@/lib/trip-types';
 
-// Same shape GET /api/friends-nearby returns everywhere it's consumed (see NearbyFriend in
-// app/(tabs)/trips.tsx) — duplicated locally rather than shared/exported since it's a small,
-// screen-local render shape, not a domain type.
-interface NearbyFriend {
-  userId: string;
-  name: string;
-  avatarUrl?: string;
-  matches: { type: 'lives_here' | 'visiting'; startDate?: string; endDate?: string }[];
-}
 
 // Small distinct accent per default circle so a multi-tagged contact's pills scan quickly at a
 // glance. There's no broader circle-color system elsewhere to reuse — the vibe-picker palette
 // in lib/onboarding-taste.ts/constants/preferences.ts colors taste "vibes" (Foodie, Culture,
 // etc.), a completely different taxonomy from these circle names — so this is a lightweight,
-// local-to-this-screen map. Falls back to a neutral gray for any tag outside DEFAULT_CIRCLES
-// (circles aren't user-creatable today, so this shouldn't hit, but keeps a stray/legacy tag
-// from rendering with no color at all).
+// local-to-this-screen map. A Premium user's own circles take the next color by position
+// (lib/circles.ts allows 5); any other stray/legacy tag falls back to a neutral gray.
 const CIRCLE_TAG_COLORS: Record<string, string> = {
   'Family and Friends': '#10B981',
   'Relatives': '#F59E0B',
   'Work': '#8B5CF6',
 };
+const CUSTOM_CIRCLE_COLORS = ['#3B82F6', '#EC4899', '#14B8A6', '#F97316', '#84CC16'];
 const DEFAULT_TAG_COLOR = '#64748B';
-const circleTagColor = (tag: string) => CIRCLE_TAG_COLORS[tag] ?? DEFAULT_TAG_COLOR;
+const circleTagColor = (tag: string, customCircles: string[]) => {
+  if (CIRCLE_TAG_COLORS[tag]) return CIRCLE_TAG_COLORS[tag];
+  const i = customCircles.indexOf(tag);
+  return i >= 0 ? CUSTOM_CIRCLE_COLORS[i % CUSTOM_CIRCLE_COLORS.length] : DEFAULT_TAG_COLOR;
+};
 
 const formatShortDate = (iso?: string) => {
   if (!iso) return null;
@@ -45,10 +47,18 @@ const formatShortDate = (iso?: string) => {
 
 export default function SocialScreen() {
   const insets = useSafeAreaInsets();
-  const CIRCLE_FILTERS = ['All', ...DEFAULT_CIRCLES];
-  const [activeCircle, setActiveCircle] = useState('All');
-
+  const router = useRouter();
   const { user } = useAuth();
+  const { circles, customCircles, hidden: hiddenCircles, createCircle, renameCircle, deleteCircle } = useCircles();
+  const CIRCLE_FILTERS = ['All', ...circles];
+  const [activeCircle, setActiveCircle] = useState('All');
+  // Creating ('') or renaming (the circle's current name) one of the user's own circles.
+  const [circleNameTarget, setCircleNameTarget] = useState<string | null>(null);
+
+  // The selected circle was deleted, renamed, or hidden because Premium lapsed.
+  useEffect(() => {
+    if (activeCircle !== 'All' && !circles.includes(activeCircle)) setActiveCircle('All');
+  }, [circles, activeCircle]);
   const { contacts, setContacts, refreshContacts } = useContacts();
   const { sendFriendRequest, fetchIncomingRequests, fetchSentRequests, respondToFriendRequest } = useFriendRequests();
   const { getFriendsNearby } = useEvents();
@@ -58,7 +68,7 @@ export default function SocialScreen() {
   // requires the recipient to accept before either side gets a Contact document.
   const [addMode, setAddMode] = useState<'invite' | 'friend'>('invite');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [friendCircleTag, setFriendCircleTag] = useState(DEFAULT_CIRCLES[0]);
+  const [friendCircleTag, setFriendCircleTag] = useState(circles[0]);
   const [sendingFriendRequest, setSendingFriendRequest] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
@@ -70,12 +80,12 @@ export default function SocialScreen() {
   // request sent before this screen's very first visit. Live-reported: a request sent from
   // another device only showed up after force-quitting and reopening the app, since that was
   // the only thing that actually remounted this screen.
-  const [incomingRequests, setIncomingRequests] = useState<any[]>([]);
-  const [sentRequests, setSentRequests] = useState<any[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequest[]>([]);
+  const [sentRequests, setSentRequests] = useState<FriendRequest[]>([]);
   // The request currently being accepted — drives the circle-picker action sheet below,
   // reusing the same "Move Contact" sheet visual pattern as selectedContact does, but with
   // its own state since it picks a circle_tag for a FriendRequest, not an existing Contact.
-  const [respondingRequest, setRespondingRequest] = useState<any | null>(null);
+  const [respondingRequest, setRespondingRequest] = useState<FriendRequest | null>(null);
 
   // "Discover nearby friends" — this tab's own subtitle claims it, but until now the only
   // wiring for GET /api/friends-nearby was trips.tsx, gated behind an open trip. Scoped here
@@ -122,6 +132,52 @@ export default function SocialScreen() {
       ? `Visiting ${formatShortDate(visiting.startDate)} – ${formatShortDate(visiting.endDate)}`
       : (livesHere ? `Lives in ${user?.homebase || 'your home city'}` : 'Near you right now.');
     Alert.alert(friend.name, detail);
+  };
+
+  const handleNewCircle = () => {
+    if (!isPremiumEntitled(user)) {
+      Alert.alert(
+        'Make your own circles with Premium',
+        `Group people your way (book club, climbing, old classmates) with up to ${MAX_CUSTOM_CIRCLES} circles of your own, and share trips or free time with just them.`,
+        [{ text: 'Not now', style: 'cancel' }, { text: 'See Premium', onPress: () => router.push('/subscription') }]
+      );
+      return;
+    }
+    if (customCircles.length >= MAX_CUSTOM_CIRCLES) {
+      Alert.alert('Circle limit reached', `You can have up to ${MAX_CUSTOM_CIRCLES} circles of your own. Rename or delete one to make room.`);
+      return;
+    }
+    setCircleNameTarget('');
+  };
+
+  const handleSaveCircleName = async (raw: string): Promise<string | null> => {
+    const from = circleNameTarget;
+    const name = normalizeCircleName(raw);
+    if (!name) return 'Give the circle a name.';
+    const result = from ? await renameCircle(from, name) : await createCircle(name);
+    if (!result.ok) return result.message;
+    setCircleNameTarget(null);
+    setActiveCircle(name);
+    return null;
+  };
+
+  const handleDeleteCircle = (name: string) => {
+    Alert.alert(
+      `Delete "${name}"?`,
+      "The people in it stay in your Circles. Anything you shared only with this circle stops being shared with them.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const result = await deleteCircle(name);
+            if (!result.ok) Alert.alert('Could not delete the circle', result.message);
+            else setActiveCircle('All');
+          },
+        },
+      ]
+    );
   };
 
   const displayedContacts = activeCircle === 'All' 
@@ -234,8 +290,8 @@ export default function SocialScreen() {
       setAddMode('invite');
       await refreshFriendRequests();
       Alert.alert('Request sent', "They'll show up in your Circles once they accept.");
-    } catch (err: any) {
-      Alert.alert('Could not send request', err?.message || 'Something went wrong.');
+    } catch (err) {
+      Alert.alert('Could not send request', errorMessage(err, 'Something went wrong.'));
     } finally {
       setSendingFriendRequest(false);
     }
@@ -360,7 +416,22 @@ export default function SocialScreen() {
               </Text>
             </TouchableOpacity>
           ))}
+          <TouchableOpacity onPress={handleNewCircle} style={[styles.pill, styles.newCirclePill]}>
+            <Text style={[styles.pillText, styles.newCirclePillText]}>+ New circle</Text>
+          </TouchableOpacity>
         </ScrollView>
+
+        {customCircles.includes(activeCircle) && (
+          <View style={styles.circleManageRow}>
+            <TouchableOpacity onPress={() => setCircleNameTarget(activeCircle)}>
+              <Text style={styles.circleManageText}>Rename</Text>
+            </TouchableOpacity>
+            <Text style={styles.circleManageDot}>·</Text>
+            <TouchableOpacity onPress={() => handleDeleteCircle(activeCircle)}>
+              <Text style={[styles.circleManageText, styles.circleManageDelete]}>Delete circle</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <View style={styles.contactList}>
           {displayedContacts.map(contact => (
@@ -381,8 +452,8 @@ export default function SocialScreen() {
                   <Text style={styles.contactName}>{contact.name}</Text>
                   {contact.isAppUser ? (
                     <View style={styles.circleTagRow}>
-                      {contact.circleTags.map(tag => {
-                        const color = circleTagColor(tag);
+                      {contact.circleTags.filter(tag => !hiddenCircles.has(tag)).map(tag => {
+                        const color = circleTagColor(tag, customCircles);
                         return (
                           <View
                             key={tag}
@@ -446,7 +517,7 @@ export default function SocialScreen() {
             )}
 
             <View style={styles.sheetOptionsBounds}>
-              {DEFAULT_CIRCLES.map(circle => {
+              {circles.map(circle => {
                 // The contact's OWN current circle(s), not the page's active filter tab —
                 // that was the bug: filtering/highlighting against `activeCircle` meant
                 // viewing the default "All" tab (which never equals a real circle name)
@@ -511,7 +582,7 @@ export default function SocialScreen() {
             <Text style={styles.sheetSubtitle}>Which circle should they go in?</Text>
 
             <View style={styles.sheetOptionsBounds}>
-              {DEFAULT_CIRCLES.map(circle => (
+              {circles.map(circle => (
                 <TouchableOpacity
                   key={circle}
                   style={styles.sheetOption}
@@ -529,6 +600,15 @@ export default function SocialScreen() {
           </View>
         </View>
       </Modal>
+
+      <CircleNameModal
+        visible={circleNameTarget !== null}
+        title={circleNameTarget ? `Rename "${circleNameTarget}"` : 'New circle'}
+        initialName={circleNameTarget ?? ''}
+        saveLabel={circleNameTarget ? 'Rename' : 'Create'}
+        onSave={handleSaveCircleName}
+        onClose={() => setCircleNameTarget(null)}
+      />
 
       {/* Invite Modal */}
       <Modal 
@@ -585,7 +665,7 @@ export default function SocialScreen() {
             <>
               <Text style={styles.inputLabel}>File them under</Text>
               <View style={[styles.pillScroller, { marginBottom: 32 }]}>
-                {DEFAULT_CIRCLES.map(circle => (
+                {circles.map(circle => (
                   <TouchableOpacity
                     key={circle}
                     onPress={() => setFriendCircleTag(circle)}
@@ -639,6 +719,13 @@ const styles = StyleSheet.create({
   activePill: { backgroundColor: '#3B82F6', borderColor: '#3B82F6' },
   pillText: { color: '#94A3B8', fontWeight: '600', fontSize: 14 },
   activePillText: { color: '#FFFFFF' },
+  newCirclePill: { borderStyle: 'dashed', backgroundColor: 'transparent', borderColor: '#475569' },
+  newCirclePillText: { color: '#94A3B8' },
+  // Sits under the pill row, which carries its own 32px bottom margin.
+  circleManageRow: { flexDirection: 'row', alignItems: 'center', marginTop: -20, marginBottom: 20 },
+  circleManageText: { color: '#60A5FA', fontSize: 14, fontWeight: '600' },
+  circleManageDot: { color: '#475569', marginHorizontal: 10 },
+  circleManageDelete: { color: '#F87171' },
   contactList: { gap: 16 },
   contactCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#0F172A', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#1E293B' },
   avatarPlaceholder: { width: 50, height: 50, borderRadius: 25, backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', marginRight: 16 },

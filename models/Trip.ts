@@ -88,4 +88,4 @@ const TripSchema = new Schema<ITrip>({
   // other user's trips.
 }, { timestamps: true });
 
-export default mongoose.models.Trip || mongoose.model<ITrip>('Trip', TripSchema);
+export default (mongoose.models.Trip as mongoose.Model<ITrip>) || mongoose.model<ITrip>('Trip', TripSchema);

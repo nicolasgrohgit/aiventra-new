@@ -196,6 +196,25 @@ export function openNode(node: CircleNode, engagedKeys: string[]): string[] {
 
 // Walks a path of node keys (root -> ... -> current) down the tree, returning the node at
 // that path, or null if the path doesn't resolve (e.g. stale path after data changes).
+// Profile's "Launch vibe circles again" (app/onboarding.tsx in redo mode): rebuilds the picker's
+// state from the taste lists already saved on the account, so the circles open showing the
+// current picks instead of blank. Every circle (vibe or category, at any depth) holding at
+// least one saved tag counts as engaged, so it lights up. Tags are un-namespaced, so a tag that
+// two vibes share lights both: there's no record of which one was originally picked. Saved tags
+// the tree doesn't show (an older taxonomy) are kept in selectedTags, so redoing the circles
+// doesn't silently drop them.
+export function restoreVibeSelection(tree: CircleNode[], savedTags: string[]): TapResult {
+  const selectedTags = mergeTagLists(savedTags);
+  const engagedKeys: string[] = [];
+  const visit = (node: CircleNode) => {
+    if (!node.children || node.children.length === 0) return;
+    if (node.tags.some(t => selectedTags.includes(t))) engagedKeys.push(node.key);
+    node.children.forEach(visit);
+  };
+  tree.forEach(visit);
+  return { selectedTags, engagedKeys };
+}
+
 export function nodeAtPath(tree: CircleNode[], path: string[]): CircleNode | null {
   let level = tree;
   let node: CircleNode | null = null;

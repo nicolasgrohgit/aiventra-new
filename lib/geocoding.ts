@@ -20,6 +20,17 @@ export interface CityResult {
   timezone?: string;
 }
 
+// One entry of Open-Meteo's geocoding `results` — only the fields read below.
+interface OpenMeteoCity {
+  name: string;
+  country: string;
+  admin1?: string;
+  latitude: number;
+  longitude: number;
+  population?: unknown;
+  timezone?: unknown;
+}
+
 export async function searchCities(query: string): Promise<CityResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
@@ -32,7 +43,7 @@ export async function searchCities(query: string): Promise<CityResult[]> {
   if (!res.ok) throw new Error(`Geocoding API error: ${res.status}`);
   const data = await res.json();
 
-  return (data.results || []).map((r: any) => ({
+  return ((data.results || []) as OpenMeteoCity[]).map((r) => ({
     name: r.name,
     country: r.country,
     admin1: r.admin1,

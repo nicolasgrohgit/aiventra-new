@@ -6,6 +6,58 @@ this is still pre-release/beta.
 
 ## [Unreleased]
 
+## [0.0.47] - 2026-12-21
+### Added
+- **Circles of your own (Premium).** Circles now has a "+ New circle" chip. Premium users can
+  make up to 5 circles besides the three built-in ones; free users get a short explanation and
+  a link to Premium. Selecting one of your circles shows Rename and Delete. Your circles appear
+  everywhere circles do: filing a contact, accepting or sending a friend request, and sharing
+  your home city, free time or a trip. Each gets its own color. Names are tidied (extra spaces
+  removed), up to 30 characters, and can't repeat a built-in or existing name, in any case.
+  - Server: `POST /api/users/me/circles`, `PUT` and `DELETE /api/users/me/circles/:name`
+    (create and rename need Premium; delete is always allowed). A circle is a name, so rename
+    and delete rewrite every copy: your contacts' tags, your trips' sharing, your home-city and
+    free-time sharing, and pending friend requests you sent (which fall back to "Family and
+    Friends" on delete). New `customCircles` on User; rules in `lib/circles.ts` (tested);
+    `hooks/useCircles.ts` for the app.
+  - **If Premium lapses** your circles are hidden but kept, and they **stop sharing**: friends
+    nearby, trip overlap alerts and mutual free windows all ignore a lapsed user's own circles.
+    Re-subscribing brings everything back as it was. Verified end to end on a test database.
+  - Added to the Free vs Premium table on the subscription screen.
+- **Hidden test error report.** Long-press the About card on Profile (1.5 s) to send a
+  handled test error to Sentry. It checks that crash reports arrive with readable file and
+  function names, which shows the build's source maps were uploaded.
+- **"Say it" box in Refine Your Search.** A trip day's refine sheet now has the same free-text
+  box as Smart Suggestions. Typing e.g. "cheap sushi" ticks the matching tag pills and runs the
+  search at once, passing along the category and radius it read. Ticking pills by hand
+  afterwards takes over from the typed tags. The box is now one shared component
+  (`components/ui/say-it-box.tsx`) used by both screens. Its "Premium" note closes the sheet
+  before opening the subscription screen.
+
+### Changed
+- **Fewer repeated tags across the vibe circles.** Dropped Scenic Drives from Chill & Relax,
+  Exhibitions from Shopping & Markets, Monuments from Scenic & Views, and Galleries from Culture
+  & Museums' top level (still one tap deeper in its Arts & Culture circle). Two repeats are
+  kept on purpose: Parks (Outdoors and Chill) and Scenic Drives (Outdoors and Scenic). Saved
+  preferences are untouched; this only changes what each circle offers.
+- **Type cleanup.** Explicit `any` went from 269 to 32 (what's left is test stubs and the
+  one-off `scripts/setup-billing.ts`, which reads untyped Play/RevenueCat responses and can't be
+  re-run here without real credentials). The Mongoose models are now typed, so server queries
+  are checked; new client types for the signed-in user (`lib/user-types.ts`), friend requests,
+  events, places and nearby friends; caught errors go through `lib/errors.ts`. Type-check,
+  lint and all tests pass, and the main API routes were re-run against a test database.
+- **Two server errors no longer echo internal messages.** Saving a push token or the
+  app-access timestamp answered a failure with the raw error text; it's now the usual
+  "Internal server error", like every other route.
+- **"1 trips" → "1 trip"** in the trip-limit message.
+- **"Launch circles again" is now "Launch vibe circles again", and opens with your current picks
+  ticked.** In 0.0.46 the circles
+  opened blank. They're now rebuilt from the account's saved cuisines, activities and event
+  types (`restoreVibeSelection` in `lib/onboarding-taste.ts`), so you adjust rather than start
+  over. A tag shared by two vibes lights both, since there's no record of which one it was
+  picked under. Saved tags the circles don't show are kept, not dropped. First-time onboarding
+  still starts with nothing ticked.
+
 ## [0.0.46] - 2026-12-20
 ### Added
 - **"Launch circles again" on Profile.** Re-opens the "Pick your vibe" circles so you can redo

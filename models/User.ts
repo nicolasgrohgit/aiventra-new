@@ -5,8 +5,13 @@ export interface IUser extends Document {
   google_id?: string;
   full_name?: string;
   avatar_url?: string;
-  // firstName/lastName/dob/homebase are also real, actively-used fields (see profile.tsx),
-  // just not declared here — left to the top-level strict:false below, same as before.
+  // firstName/lastName/dob/homebase are real, actively-used fields (see profile.tsx) kept by
+  // the top-level strict:false below rather than declared in the schema — typed here so
+  // queries can read them.
+  firstName?: string;
+  lastName?: string;
+  dob?: string;
+  homebase?: string;
   preferences: {
     dietary?: string[];
     budget?: string;
@@ -33,6 +38,9 @@ export interface IUser extends Document {
   // by an undeclared field that stored fine but returned undefined on direct access.
   homebaseSharedCircles: string[];
   freeTimeSharedCircles: string[];
+  // Premium: the user's own circles, by name (lib/circles.ts). Kept, but hidden and inert,
+  // while Premium has lapsed.
+  customCircles: string[];
   // Set when the user finishes onboarding (hooks/useAuth.tsx completeOnboarding), so signing
   // in again skips it — see lib/onboarding-status.ts.
   onboardingCompletedAt?: Date;
@@ -113,6 +121,7 @@ const UserSchema = new Schema<IUser>({
   // docs/differentiation-plan.md D3). Separate from, and more sensitive than, where they are —
   // so empty (off) by default, and both people must share with each other to see anything.
   freeTimeSharedCircles: { type: [String], default: [] },
+  customCircles: { type: [String], default: [] },
   // "Say it" box usage for the free plan's daily limit (POST /api/recommendations/interpret):
   // the UTC day and how many interpretations that day. A count only — the text is never stored.
   onboardingCompletedAt: { type: Date },
@@ -132,4 +141,4 @@ const UserSchema = new Schema<IUser>({
   }
 }, { timestamps: true, strict: false }); // strict: false only needed now for top-level ad hoc fields (firstName, homebase, etc.) — preferences.* is fully declared above
 
-export default mongoose.models.User || mongoose.model<IUser>('User', UserSchema);
+export default (mongoose.models.User as mongoose.Model<IUser>) || mongoose.model<IUser>('User', UserSchema);

@@ -5,6 +5,8 @@ import { registerForPushNotificationsAsync } from '@/lib/push-token';
 import { identifyPurchasesUser, resetPurchasesUser } from '@/lib/purchases';
 import { interpretAccountDeletionStatus } from '@/lib/account-deletion';
 import { hasFinishedOnboarding } from '@/lib/onboarding-status';
+import { errorField } from '@/lib/errors';
+import type { AppUser, LoginInput, UserPreferences } from '@/lib/user-types';
 
 // Step 2 of the useAuth.tsx split (see docs/useauth-split-plan.md): this is now just
 // identity/session/onboarding. Trips, contacts, and events live in their own providers
@@ -13,25 +15,25 @@ import { hasFinishedOnboarding } from '@/lib/onboarding-status';
 // than this hook orchestrating everyone else's data directly.
 
 interface AuthContextType {
-  user: any | null;
+  user: AppUser | null;
   hasCompletedOnboarding: boolean;
-  login: (userData: any) => Promise<void>;
+  login: (userData: LoginInput) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
   logout: () => void;
   // Deletes the account on the server, then signs out. Resolves with why it didn't, if it didn't.
   deleteAccount: () => Promise<{ ok: boolean; message?: string }>;
-  completeOnboarding: (preferences: any) => void;
-  // Profile's "Launch circles again": sends an already-onboarded user back through the circle
+  completeOnboarding: (preferences: UserPreferences) => void;
+  // Profile's "Launch vibe circles again": sends an already-onboarded user back through the circle
   // picker. Only in memory — the stored flag stays true, so closing the app mid-way just
   // returns them to the tabs with their old picks intact.
   isRedoingOnboarding: boolean;
   restartOnboarding: () => void;
   cancelOnboardingRedo: () => void;
-  updatePreferences: (newPreferences: any) => void;
-  updateUser: (newUserData: any) => void;
+  updatePreferences: (newPreferences: Partial<UserPreferences>) => void;
+  updateUser: (newUserData: Partial<AppUser>) => void;
   // Re-pulls the profile (incl. server-computed subscription/tripQuota) on demand — e.g. the
   // subscription screen on open, since otherwise it's only refreshed at boot.
-  refreshUser: () => Promise<any | null>;
+  refreshUser: () => Promise<AppUser | null>;
   isReady: boolean;
 }
 
@@ -56,11 +58,11 @@ export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isReady, setIsReady] = useState(false);
-  const [user, setUser] = useState<any | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(false);
   const [isRedoingOnboarding, setIsRedoingOnboarding] = useState(false);
 
-  const saveState = async (key: string, value: any) => {
+  const saveState = async (key: string, value: unknown) => {
     try {
       await AsyncStorage.setItem(key, JSON.stringify(value));
     } catch (e) {
@@ -129,7 +131,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // Shared by both login paths (email-only below, and loginWithGoogle) once the server has
   // actually returned a real {user, token} pair — persists the session and best-effort
   // registers for push notifications, identically either way.
-  const completeLogin = async (backendUser: any, token: string) => {
+  const completeLogin = async (backendUser: AppUser, token: string) => {
     // The account remembers onboarding, not just this phone: logout wipes the local flag, so
     // without this a returning user would be sent through onboarding again on every sign-in.
     // Set before `user` so the redirect in app/_layout.tsx never sees the user without it.
@@ -159,7 +161,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       .catch((err) => console.warn('Failed to register push token:', err));
   };
 
-  const login = async (userData: any) => {
+  const login = async (userData: LoginInput) => {
     try {
       const res = await apiFetch(`${API_URL}/api/auth/login`, {
         method: 'POST',
@@ -179,8 +181,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         throw Object.assign(new Error(body.error || 'Email sign-in is not available.'), { retired: true });
       }
       throw new Error('Failed to login via server');
-    } catch (err: any) {
-      if (err?.retired) throw err;
+    } catch (err) {
+      if (errorField(err, 'retired')) throw err;
       console.warn("Backend login failed, using offline login mode:", err);
       setAuthToken(null);
       // Offline fallback
@@ -272,7 +274,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return { ok: true };
   };
 
-  const completeOnboarding = async (preferences: any) => {
+  const completeOnboarding = async (preferences: UserPreferences) => {
     if (user) {
       // Merge rather than replace — onboarding only collects a subset of preference fields
       // (diet, pace, genre tastes); replacing wholesale would wipe out the budget/currency/
@@ -315,7 +317,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setHasCompletedOnboarding(true);
   };
 
-  const updatePreferences = async (newPreferences: any) => {
+  const updatePreferences = async (newPreferences: Partial<UserPreferences>) => {
     if (user) {
       const updatedUser = {
         ...user,
@@ -343,7 +345,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const updateUser = async (newUserData: any) => {
+  const updateUser = async (newUserData: Partial<AppUser>) => {
     if (user) {
       const updatedUser = { ...user, ...newUserData };
       setUser(updatedUser);

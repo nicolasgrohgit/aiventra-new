@@ -49,6 +49,18 @@ const DEFAULT_DURATION_MINUTES: Record<'Restaurant' | 'Activity', number> = {
 const MIN_DISTANCE_KM = 0.3;
 const MAX_DISTANCE_KM = 6.5;
 
+// The subset of a Places API (New) result this client reads — matches FIELD_MASK above.
+interface GooglePlaceResult {
+  id?: string;
+  displayName?: { text?: string };
+  types?: string[];
+  rating?: number;
+  editorialSummary?: { text?: string };
+  location?: { latitude?: number; longitude?: number };
+  formattedAddress?: string;
+  photos?: { name?: unknown }[];
+}
+
 export interface GooglePlaceDraft {
   name: string;
   city: string;
@@ -75,7 +87,7 @@ export interface GooglePlaceDraft {
 // Picks the first photo's resource `name` off a Places API (New) result, if any — same
 // extraction needed by both searchText and searchNearby below, so it's factored out rather
 // than duplicated.
-function firstPhotoRef(place: any): string | undefined {
+function firstPhotoRef(place: GooglePlaceResult): string | undefined {
   const name = place.photos?.[0]?.name;
   return typeof name === 'string' ? name : undefined;
 }
@@ -97,7 +109,7 @@ function buildTextQuery(category: 'Restaurant' | 'Activity', city: string): stri
     : `tourist attractions and activities in ${city}`;
 }
 
-async function searchText(query: string, apiKey: string): Promise<any[]> {
+async function searchText(query: string, apiKey: string): Promise<GooglePlaceResult[]> {
   const res = await fetch(TEXT_SEARCH_URL, {
     method: 'POST',
     headers: {
@@ -235,7 +247,7 @@ export async function searchNearbyPlaces(
     throw new Error(`Google Places Nearby Search error: ${res.status} ${body}`);
   }
   const data = await res.json();
-  const results: any[] = data.places || [];
+  const results: GooglePlaceResult[] = data.places || [];
 
   const drafts: Omit<GooglePlaceDraft, 'city'>[] = [];
   for (const place of results) {

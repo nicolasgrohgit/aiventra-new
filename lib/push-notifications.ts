@@ -53,7 +53,7 @@ export async function sendPushNotification(
     // etc.) — the actual outcome is inside a "ticket" per message in the response body, so a
     // 2xx status alone doesn't mean the notification will actually arrive. Logged here so a
     // stale/invalid token shows up in server logs without ever surfacing to the caller.
-    const json: any = await res.json().catch(() => null);
+    const json = (await res.json().catch(() => null)) as { data?: { status?: string; message?: string; details?: unknown }[] } | null;
     const ticket = json?.data?.[0];
     if (ticket && ticket.status === 'error') {
       console.warn('[push-notifications] Expo push ticket error:', ticket.message, ticket.details);

@@ -19,4 +19,4 @@ const ContactSchema = new Schema<IContact>({
   circle_tags: [{ type: String }] // e.g. "Family and Friends", "Work"
 }, { timestamps: true });
 
-export default mongoose.models.Contact || mongoose.model<IContact>('Contact', ContactSchema);
+export default (mongoose.models.Contact as mongoose.Model<IContact>) || mongoose.model<IContact>('Contact', ContactSchema);

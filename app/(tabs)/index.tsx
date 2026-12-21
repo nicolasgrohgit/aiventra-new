@@ -117,7 +117,7 @@ export default function HomeScreen() {
       // Timezone-aware: a naive device-local Date comparison here could mark a trip
       // active/inactive a day early or late near its start/end boundary whenever the device
       // and destination timezones disagree (see lib/trip-types.ts's isTripActive).
-      const activeTrip = trips.find((t: any) => isTripActive(t.startDate, t.endDate, t.timezone));
+      const activeTrip = trips.find((t) => isTripActive(t.startDate, t.endDate, t.timezone));
       setContextCity(activeTrip ? activeTrip.destination : (user?.homebase || 'New York, USA'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -147,7 +147,7 @@ export default function HomeScreen() {
   const handleAcceptSuggestion = () => {
     if (!suggestion) return;
     acceptSuggestion();
-    router.push('/(tabs)/trips' as any);
+    router.push('/(tabs)/trips');
   };
 
   const handleSuggest = (slot: FreeTimeSlot) => {
@@ -156,9 +156,9 @@ export default function HomeScreen() {
     // screen's handleSelectPlace). Excludes a trip that hasn't synced its real Mongo _id yet
     // (still mock_-prefixed — see lib's entity-id convention): the create-event API call would
     // 404/CastError against an id that doesn't exist server-side.
-    const activeTrip = trips.find((t: any) => isTripActive(t.startDate, t.endDate, t.timezone) && !t.id.startsWith('mock_'));
+    const activeTrip = trips.find((t) => isTripActive(t.startDate, t.endDate, t.timezone) && !t.id.startsWith('mock_'));
     router.push({
-      pathname: '/recommendation' as any,
+      pathname: '/recommendation',
       params: {
         duration: slot.durationMinutes,
         start:    slot.startTime.toISOString(),

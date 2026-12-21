@@ -1,14 +1,16 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, View, Text, ScrollView, ActivityIndicator, TouchableOpacity, Alert, Image, Linking, TextInput } from 'react-native';
+import { StyleSheet, View, Text, ScrollView, ActivityIndicator, TouchableOpacity, Alert, Image, Linking } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Calendar from 'expo-calendar';
 import { useAuth } from '@/hooks/useAuth';
 import { useEvents } from '@/hooks/useEvents';
+import { SayItBox, SayItVibe } from '@/components/ui/say-it-box';
 import { PlaceRecommendation, displayCategory } from '@/lib/recommendations';
 import { buildMapsUrl } from '@/lib/maps-link';
 import { API_URL } from '@/lib/api-client';
 import { useEffect, useState } from 'react';
 import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import { errorMessage } from '@/lib/errors';
 
 // Sub-kilometer distances read as more useful in meters — matches the same formatting used on
 // trips.tsx's recommendation cards.
@@ -26,7 +28,7 @@ export default function SuggestionsScreen() {
   // handleSelectPlace's device-calendar fallback below for that scenario.
   const { duration, start, end, cityContext, lat, lng, tripId } = useLocalSearchParams();
   const { user } = useAuth();
-  const { getRecommendations, createEvent, interpretVibe } = useEvents();
+  const { getRecommendations, createEvent } = useEvents();
   const router = useRouter();
   const [recommendations, setRecommendations] = useState<PlaceRecommendation[]>([]);
   const [isComputing, setIsComputing] = useState(true);
@@ -35,9 +37,6 @@ export default function SuggestionsScreen() {
   const [maxDistanceKm, setMaxDistanceKm] = useState<number | undefined>(undefined);
   // "Say it" box (D4): what the user typed, turned into filters by the server. null = the usual
   // preference-based suggestions.
-  const [sayItText, setSayItText] = useState('');
-  const [sayItBusy, setSayItBusy] = useState(false);
-  const [sayItNote, setSayItNote] = useState<string | null>(null);
   const [vibe, setVibe] = useState<{ tags: string[]; category: 'Restaurant' | 'Activity' | null } | null>(null);
 
   const city = (cityContext as string) || user?.homebase || '';
@@ -64,7 +63,7 @@ export default function SuggestionsScreen() {
       ...(!Number.isNaN(anchorLat) && !Number.isNaN(anchorLng) ? { anchorLat, anchorLng } : {})
     })
       .then(places => {
-        if (!cancelled) setRecommendations(places.map((p: any) => ({ ...p, id: p._id })));
+        if (!cancelled) setRecommendations(places.map((p) => ({ ...p, id: p._id })));
       })
       .catch(() => {
         if (!cancelled) setRecommendations([]);
@@ -146,39 +145,18 @@ export default function SuggestionsScreen() {
       });
       Alert.alert('Success!', 'Added this suggestion to your device calendar as a new event.');
       router.back();
-    } catch (e: any) {
-      Alert.alert('Error', 'Could not add to calendar: ' + e.message);
+    } catch (e) {
+      Alert.alert('Error', 'Could not add to calendar: ' + errorMessage(e, 'unknown error'));
     }
   };
 
-  const handleSayIt = async () => {
-    const text = sayItText.trim();
-    if (!text || sayItBusy) return;
-    setSayItBusy(true);
-    setSayItNote(null);
-    const result = await interpretVibe(text);
-    setSayItBusy(false);
-    if (!result.ok) {
-      setSayItNote("Couldn't read that one. Try naming a food or an activity.");
-      return;
-    }
-    if (result.tags.length === 0 && !result.category) {
-      setSayItNote('Nothing matched. Try "cheap sushi", "rooftop view" or "live jazz".');
-      return;
-    }
-    setVibe({ tags: result.tags, category: result.category });
-    if (result.maxDistanceKm !== null) setMaxDistanceKm(result.maxDistanceKm);
-    if (result.aiLimited) {
-      setSayItNote("Matched on keywords: this month's free smart search is used. Premium makes them unlimited.");
-    } else if (result.aiRemaining === 0) {
-      setSayItNote('That was your free smart search this month. Premium makes them unlimited.');
-    }
+  const applySayIt = (next: SayItVibe) => {
+    setVibe({ tags: next.tags, category: next.category });
+    if (next.maxDistanceKm !== null) setMaxDistanceKm(next.maxDistanceKm);
   };
 
   const clearSayIt = () => {
     setVibe(null);
-    setSayItText('');
-    setSayItNote(null);
     setMaxDistanceKm(undefined);
   };
 
@@ -189,40 +167,13 @@ export default function SuggestionsScreen() {
         {durationLabel} free window{city ? ` · ${city}` : ''}
       </Text>
       
-      <View style={styles.sayItRow}>
-        <TextInput
-          style={styles.sayItInput}
-          value={sayItText}
-          onChangeText={setSayItText}
-          placeholder='Say it: "cheap sushi near the hotel"'
-          placeholderTextColor="#64748B"
-          maxLength={200}
-          returnKeyType="search"
-          onSubmitEditing={handleSayIt}
+      <View style={styles.sayItWrap}>
+        <SayItBox
+          vibe={vibe ? { ...vibe, maxDistanceKm: maxDistanceKm ?? null } : null}
+          onApply={applySayIt}
+          onClear={clearSayIt}
         />
-        <TouchableOpacity style={styles.sayItButton} onPress={handleSayIt} disabled={sayItBusy} activeOpacity={0.7}>
-          {sayItBusy ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.sayItButtonText}>Go</Text>}
-        </TouchableOpacity>
       </View>
-      {vibe && (
-        <View style={styles.vibeRow}>
-          <Text style={styles.vibeText} numberOfLines={2}>
-            {[vibe.category === 'Restaurant' ? 'Food' : vibe.category === 'Activity' ? 'Things to do' : null, ...vibe.tags].filter(Boolean).join(' · ')}
-            {maxDistanceKm !== undefined ? ` · within ${maxDistanceKm}km` : ''}
-          </Text>
-          <TouchableOpacity onPress={clearSayIt} hitSlop={8}>
-            <Text style={styles.vibeClear}>Clear</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-      {sayItNote && (
-        <TouchableOpacity
-          disabled={!sayItNote.includes('Premium')}
-          onPress={() => router.push('/subscription' as any)}
-        >
-          <Text style={styles.sayItNote}>{sayItNote}</Text>
-        </TouchableOpacity>
-      )}
 
       <View style={styles.separator} />
       
@@ -309,14 +260,7 @@ const styles = StyleSheet.create({
   scroll: { paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: 'bold', color: '#FFF' },
   subtitle: { fontSize: 16, color: '#94A3B8', marginTop: 4 },
-  sayItRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
-  sayItInput: { flex: 1, backgroundColor: '#1E293B', borderWidth: 1, borderColor: '#334155', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: '#F8FAFC', fontSize: 15 },
-  sayItButton: { backgroundColor: '#3B82F6', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12, minWidth: 56, alignItems: 'center' },
-  sayItButtonText: { color: '#FFF', fontWeight: '700', fontSize: 15 },
-  vibeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 12 },
-  vibeText: { color: '#93C5FD', fontSize: 13, fontWeight: '600', flex: 1 },
-  vibeClear: { color: '#64748B', fontSize: 13, fontWeight: '700' },
-  sayItNote: { color: '#FBBF24', fontSize: 13, marginTop: 8 },
+  sayItWrap: { marginTop: 16 },
   separator: { marginVertical: 20, height: 1, width: '100%', backgroundColor: '#334155' },
   loadingContainer: { alignItems: 'center', marginTop: 20 },
   loadingText: { color: '#3B82F6', marginTop: 12, marginBottom: 32, fontSize: 16, fontWeight: '600' },

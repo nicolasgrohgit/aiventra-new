@@ -18,5 +18,4 @@ const AccountDeletionRequestSchema = new Schema<IAccountDeletionRequest>({
   createdAt: { type: Date, default: Date.now }
 });
 
-export default mongoose.models.AccountDeletionRequest
-  || mongoose.model<IAccountDeletionRequest>('AccountDeletionRequest', AccountDeletionRequestSchema);
+export default (mongoose.models.AccountDeletionRequest as mongoose.Model<IAccountDeletionRequest>) || mongoose.model<IAccountDeletionRequest>('AccountDeletionRequest', AccountDeletionRequestSchema);

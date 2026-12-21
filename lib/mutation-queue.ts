@@ -17,7 +17,7 @@ import { apiFetch } from './api-client';
 interface QueuedMutation {
   method: 'PUT' | 'DELETE';
   url: string;
-  body?: any;
+  body?: object;
 }
 
 const STORAGE_KEY = '@pendingMutations';

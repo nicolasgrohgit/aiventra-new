@@ -94,7 +94,7 @@ export function isValidDeletionRequestEmail(email: string): boolean {
 export const ACCOUNT_GONE_ERROR = 'ACCOUNT_NOT_FOUND';
 
 export function isAccountGoneResponse(status: number, body: unknown): boolean {
-  return status === 401 && !!body && typeof body === 'object' && (body as any).error === ACCOUNT_GONE_ERROR;
+  return status === 401 && !!body && typeof body === 'object' && (body as { error?: unknown }).error === ACCOUNT_GONE_ERROR;
 }
 
 export type AccountDeletionOutcome = { deleted: true } | { deleted: false; message: string };

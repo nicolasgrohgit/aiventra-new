@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { MAX_CUSTOM_CIRCLES } from '@/lib/circles';
 
 // Free vs. Premium pricing + feature table, used by app/subscription.tsx. Figures are the
 // finalized numbers from docs/monetization-strategy.md's "Finalized decisions (2026-09-17)"
@@ -17,6 +18,7 @@ function featureRows(tripCap: number | null): FeatureRow[] {
     { label: 'Scheduled trips', free: tripCap ? `${tripCap} per month` : 'Capped', premium: 'Unlimited' },
     { label: 'Blind joint-matching invites', free: 'Capped', premium: 'Unlimited' },
     { label: 'Free-time reminders', free: 'Evenings', premium: 'Every free window' },
+    { label: 'Circles of your own', free: '—', premium: `Up to ${MAX_CUSTOM_CIRCLES}` },
     { label: 'Recommendation search radius', free: 'Standard', premium: 'Priority / expanded' },
     { label: 'Strava / Visorando routes', free: '—', premium: 'First access' },
   ];

@@ -4,13 +4,13 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { DateTime } from 'luxon';
 import { apiFetch, API_URL } from '@/lib/api-client';
-import { isCompleteParse, normalizeConfirmationText, parseConfirmation } from '@/lib/confirmation-parser';
+import { isCompleteParse, normalizeConfirmationText, parseConfirmation, type ParsedConfirmation } from '@/lib/confirmation-parser';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { useAuth } from '@/hooks/useAuth';
 import { useTrips } from '@/hooks/useTrips';
 import { useContacts } from '@/hooks/useContacts';
-import { useEvents } from '@/hooks/useEvents';
+import { useEvents, type ServerPlace } from '@/hooks/useEvents';
 import { useTripDiscovery } from '@/hooks/useTripDiscovery';
 import { PlaceRecommendation, displayCategory } from '@/lib/recommendations';
 import { NativeDatePicker } from '@/components/ui/NativeDatePicker';
@@ -30,17 +30,10 @@ import { CalendarEventCard } from '@/components/trips/calendar-event-card';
 import { ContactPicker } from '@/components/trips/contact-picker';
 import { PastTripCard } from '@/components/trips/past-trip-card';
 import { darkActionSheetStyle } from '@/components/ui/dark-action-sheet-style';
+import { SayItBox, SayItVibe } from '@/components/ui/say-it-box';
+import { errorMessage } from '@/lib/errors';
+import type { NearbyFriend } from '@/lib/trip-types';
 
-interface NearbyFriend {
-  userId: string;
-  name: string;
-  avatarUrl?: string;
-  matches: { type: 'lives_here' | 'visiting'; startDate?: string; endDate?: string }[];
-  // Mutual free windows (GET /api/friends-nearby): the count for everyone who shares free time
-  // with each other, the times only for Premium.
-  mutualWindowCount?: number;
-  mutualWindows?: { start: string; end: string }[];
-}
 
 // "Thu 19:00–21:00" in the trip's own timezone.
 const formatMutualWindow = (w: { start: string; end: string }, timezone: string) => {
@@ -180,6 +173,9 @@ export default function TripsScreen() {
   const [refineDuration, setRefineDuration] = useState(90);
   const [refineTime, setRefineTime] = useState(new Date());
   const [refineTags, setRefineTags] = useState<string[]>([]);
+  // The "Say it" box's result for this search: its tags go into refineTags (so the matching pills
+  // show as picked); its category and radius ride along on the search itself.
+  const [refineVibe, setRefineVibe] = useState<SayItVibe | null>(null);
   const [refineStep, setRefineStep] = useState<'form' | 'loading' | 'results'>('form');
   const [refineResults, setRefineResults] = useState<PlaceRecommendation[]>([]);
   // The actual instant last searched for — kept separate from refineTime/refineSearchContext.date
@@ -261,7 +257,7 @@ export default function TripsScreen() {
   const [proposeContactId, setProposeContactId] = useState<string | null>(null);
   const [proposeStep, setProposeStep] = useState<'form' | 'loading' | 'results'>('form');
   const [proposeEventId, setProposeEventId] = useState<string | null>(null);
-  const [proposeResults, setProposeResults] = useState<any[]>([]);
+  const [proposeResults, setProposeResults] = useState<ServerPlace[]>([]);
 
   // "Friends nearby" — circle-scoped, sharer-driven discovery of who's already at (or
   // headed to) a trip's destination. Purely a discovery layer in front of "Propose an
@@ -478,7 +474,7 @@ export default function TripsScreen() {
     }
     setPasteNote(null);
     const local = parseConfirmation(text);
-    let proposal: any = isCompleteParse(local) ? local : null;
+    let proposal: ParsedConfirmation | null = isCompleteParse(local) ? local : null;
     // The server's smart reading (Claude) is Premium past one use a month (lib/ai-quota.ts).
     let aiLimited = false;
     if (!proposal) {
@@ -582,7 +578,7 @@ export default function TripsScreen() {
             if (dismissedSlots.includes(dismissedKey)) continue;
 
             const key = `${trip.id}-${proposal.startTime.toISOString()}-${proposal.type}`;
-            let results: any[] | undefined = slotRecommendations[key];
+            let results: PlaceRecommendation[] | undefined = slotRecommendations[key];
 
             if (!results && !fetchedSlotKeys.current.has(key)) {
               fetchedSlotKeys.current.add(key);
@@ -595,7 +591,7 @@ export default function TripsScreen() {
                   tripId: trip.id,
                   ...(previousAnchor ? { anchorLat: previousAnchor.lat, anchorLng: previousAnchor.lng } : {})
                 });
-                results = places.map((p: any) => ({ ...p, id: p._id }));
+                results = places.map((p) => ({ ...p, id: p._id }));
                 setSlotRecommendations(prev => ({ ...prev, [key]: results! }));
               } catch {
                 results = [];
@@ -721,11 +717,11 @@ export default function TripsScreen() {
   // Only contacts who are real, linked app users can be invited — blind matching needs a
   // real account with real preferences on the other side, and there's nothing to match a
   // pending (not-yet-joined) contact against.
-  const eligibleContacts = contacts.filter((c: any) => c.isAppUser && c.contact_user_id);
+  const eligibleContacts = contacts.filter((c) => c.isAppUser && c.contact_user_id);
 
   const getParticipantLabel = (participantUserId: string) => {
     if (participantUserId === myUserId) return 'You';
-    const contact = contacts.find((c: any) => c.contact_user_id === participantUserId);
+    const contact = contacts.find((c) => c.contact_user_id === participantUserId);
     return contact?.name || 'Someone';
   };
 
@@ -733,7 +729,7 @@ export default function TripsScreen() {
   // actually deals in (see its own comment) rather than a display name — used to prefill the
   // "Schedule It" modal's invitee when reopening an already-scheduled place.
   const contactIdForParticipant = (participantUserId: string): string | null => {
-    const contact = contacts.find((c: any) => c.contact_user_id === participantUserId);
+    const contact = contacts.find((c) => c.contact_user_id === participantUserId);
     return contact?.id || null;
   };
 
@@ -964,7 +960,7 @@ export default function TripsScreen() {
       }
 
       const invitedName = scheduleInviteContactId
-        ? contacts.find((c: any) => c.id === scheduleInviteContactId)?.name
+        ? contacts.find((c) => c.id === scheduleInviteContactId)?.name
         : null;
       const placeName = selectedPlace.place.name;
       setSelectedPlace(null);
@@ -979,8 +975,8 @@ export default function TripsScreen() {
         'Added to your itinerary',
         invitedName ? `${placeName} is on the schedule — ${invitedName} has been invited.` : `${placeName} is on the schedule.`
       );
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not add this to your itinerary.');
+    } catch (err) {
+      Alert.alert('Error', errorMessage(err, 'Could not add this to your itinerary.'));
     }
   };
 
@@ -1007,8 +1003,8 @@ export default function TripsScreen() {
       // Same harmless no-op as handleAddToItinerary — only closes the refine modal if it's
       // actually open (an already-scheduled place can still surface from a refine search).
       closeRefineSearch();
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not save your changes.');
+    } catch (err) {
+      Alert.alert('Error', errorMessage(err, 'Could not save your changes.'));
     }
   };
 
@@ -1036,7 +1032,7 @@ export default function TripsScreen() {
   // require you to have added them), we ask you to add them first via Circles rather than
   // silently creating a contact behind your back.
   const handleTapNearbyFriend = (tripId: string, friend: NearbyFriend) => {
-    const existingContact = contacts.find((c: any) => c.contact_user_id === friend.userId);
+    const existingContact = contacts.find((c) => c.contact_user_id === friend.userId);
     if (!existingContact) {
       Alert.alert(
         'Add them first',
@@ -1053,10 +1049,10 @@ export default function TripsScreen() {
   const handleTapMutualWindow = (tripId: string, friend: NearbyFriend) => {
     const first = friend.mutualWindows?.[0];
     if (!first) {
-      router.push('/subscription' as any);
+      router.push('/subscription');
       return;
     }
-    const existingContact = contacts.find((c: any) => c.contact_user_id === friend.userId);
+    const existingContact = contacts.find((c) => c.contact_user_id === friend.userId);
     if (!existingContact) {
       handleTapNearbyFriend(tripId, friend);
       return;
@@ -1083,6 +1079,7 @@ export default function TripsScreen() {
     setRefineDuration(proposal.durationMinutes);
     setRefineTime(new Date(proposal.startTime));
     setRefineTags([]);
+    setRefineVibe(null);
     setRefineStep('form');
     setRefineResults([]);
     setRefineStartInstant(null);
@@ -1091,11 +1088,29 @@ export default function TripsScreen() {
   const closeRefineSearch = () => setRefineSearchContext(null);
 
   const toggleRefineTag = (tag: string) => {
-    setRefineTags(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]);
+    const next = refineTags.includes(tag) ? refineTags.filter(t => t !== tag) : [...refineTags, tag];
+    setRefineTags(next);
+    // Hand-picked pills take over from what was typed; keep its category and radius.
+    if (refineVibe) setRefineVibe({ ...refineVibe, tags: next });
   };
 
-  const handleRefineSearch = async () => {
+  // Typing in the box searches straight away, the way the Smart Suggestions screen does.
+  const applyRefineSayIt = (vibe: SayItVibe) => {
+    setRefineVibe(vibe);
+    setRefineTags(vibe.tags);
+    handleRefineSearch(vibe);
+  };
+
+  const clearRefineSayIt = () => {
+    setRefineVibe(null);
+    setRefineTags([]);
+  };
+
+  // `vibe` is passed in when the "Say it" box triggers the search, since its state update
+  // hasn't landed yet at that point.
+  const handleRefineSearch = async (vibe: SayItVibe | null = refineVibe) => {
     if (!refineSearchContext) return;
+    const tags = vibe ? vibe.tags : refineTags;
     const trip = trips.find(t => t.id === refineSearchContext.tripId);
     // See handleAddToItinerary above for why this isn't a plain setHours combine.
     const finalStart = combineDateAndTimeInZone(refineSearchContext.date, refineTime, trip?.timezone ?? DEVICE_TIMEZONE);
@@ -1107,14 +1122,16 @@ export default function TripsScreen() {
         durationMinutes: refineDuration,
         startTimeIso: finalStart.toISOString(),
         timezone: trip?.timezone,
-        tagOverride: refineTags.length > 0 ? refineTags : undefined,
+        tagOverride: tags.length > 0 ? tags : undefined,
+        categoryOverride: vibe?.category ?? undefined,
+        maxDistanceKm: vibe?.maxDistanceKm ?? undefined,
         tripId: refineSearchContext.tripId
       });
-      setRefineResults(places.map((p: any) => ({ ...p, id: p._id })));
+      setRefineResults(places.map((p) => ({ ...p, id: p._id })));
       setRefineStartInstant(finalStart);
       setRefineStep('results');
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not refine this search.');
+    } catch (err) {
+      Alert.alert('Error', errorMessage(err, 'Could not refine this search.'));
       setRefineStep('form');
     }
   };
@@ -1152,18 +1169,18 @@ export default function TripsScreen() {
             startTimeIso: finalStart.toISOString(),
             timezone: trip.timezone,
             tripId: trip.id
-          })).map((p: any) => ({ ...p, jointScore: p.matchScore }));
+          })).map((p) => ({ ...p, jointScore: p.matchScore }));
 
       setProposeResults(recs);
       setProposeStep('results');
       await refreshTripEvents(proposeTripId);
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not propose this event.');
+    } catch (err) {
+      Alert.alert('Error', errorMessage(err, 'Could not propose this event.'));
       setProposeStep('form');
     }
   };
 
-  const handlePickJointPlace = async (place: any) => {
+  const handlePickJointPlace = async (place: ServerPlace) => {
     if (!proposeEventId || !proposeTripId) return;
     try {
       await updateEvent(proposeEventId, { placeId: place._id, placeName: place.name });
@@ -1771,7 +1788,7 @@ export default function TripsScreen() {
                 {proposeResults.length === 0 ? (
                   <Text style={styles.emptyText}>No matches found for this slot yet — the event&apos;s been created, you can pick a place from the trip proposals below instead.</Text>
                 ) : (
-                  proposeResults.map((p: any) => (
+                  proposeResults.map((p) => (
                     <TouchableOpacity key={p._id} style={styles.placeCardWide} activeOpacity={0.8} onPress={() => handlePickJointPlace(p)}>
                       <View style={styles.placeHeader}>
                         <Text style={styles.placeName} numberOfLines={1}>{p.name}</Text>
@@ -1886,9 +1903,18 @@ export default function TripsScreen() {
                 {refineStep === 'form' && (
                   <>
                     <Text style={styles.modalSubtitle}>
-                      Tell us more specifically what you&apos;re in the mood for — pick a time window
-                      and, optionally, the kinds of places to prioritize.
+                      Say what you&apos;re in the mood for, or pick a time window and the kinds of
+                      places to prioritize below.
                     </Text>
+
+                    <View style={{ marginBottom: 24 }}>
+                      <SayItBox
+                        vibe={refineVibe}
+                        onApply={applyRefineSayIt}
+                        onClear={clearRefineSayIt}
+                        onOpenPremium={() => { closeRefineSearch(); router.push('/subscription'); }}
+                      />
+                    </View>
 
                     <Text style={styles.inputLabel}>Time</Text>
                     <NativeDatePicker value={refineTime} onChange={setRefineTime} mode="time" format="time" />
@@ -1927,7 +1953,7 @@ export default function TripsScreen() {
                       </View>
                     ))}
 
-                    <TouchableOpacity style={[styles.submitBtnLarge, { marginTop: 8 }]} onPress={handleRefineSearch}>
+                    <TouchableOpacity style={[styles.submitBtnLarge, { marginTop: 8 }]} onPress={() => handleRefineSearch()}>
                       <Text style={styles.submitBtnText}>Search</Text>
                     </TouchableOpacity>
                   </>

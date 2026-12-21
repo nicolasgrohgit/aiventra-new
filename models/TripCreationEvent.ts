@@ -24,5 +24,4 @@ const TripCreationEventSchema = new Schema<ITripCreationEvent>({
 // a compound index is what makes that a covered/indexed lookup instead of a per-user scan.
 TripCreationEventSchema.index({ user_id: 1, createdAt: 1 });
 
-export default mongoose.models.TripCreationEvent
-  || mongoose.model<ITripCreationEvent>('TripCreationEvent', TripCreationEventSchema);
+export default (mongoose.models.TripCreationEvent as mongoose.Model<ITripCreationEvent>) || mongoose.model<ITripCreationEvent>('TripCreationEvent', TripCreationEventSchema);

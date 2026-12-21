@@ -10,7 +10,8 @@ import rateLimit from 'express-rate-limit';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
 import * as Sentry from '@sentry/node';
-import mongoose from 'mongoose';
+import mongoose, { type PipelineStage } from 'mongoose';
+import type { Logger } from 'pino';
 import connectToDatabase from './lib/mongodb';
 import {
   isMealWindow, flattenPreferenceTags, buildCityDurationMatchStage, buildCityDurationQuery,
@@ -20,8 +21,8 @@ import {
 import { guessTimezoneForCity } from './lib/timezones';
 import { encryptWithKey, decryptWithKey, isEncryptedValue } from './lib/field-encryption';
 import { getOrCreateUserDataKey, getUserDataKeyIfExists } from './lib/user-data-key';
-import User from './models/User';
-import Trip from './models/Trip';
+import User, { type IUser } from './models/User';
+import Trip, { type ITrip } from './models/Trip';
 import Contact from './models/Contact';
 import Event, { PopulatedEventCreator } from './models/Event';
 import FriendRequest from './models/FriendRequest';
@@ -32,6 +33,7 @@ import AccountDeletionRequest from './models/AccountDeletionRequest';
 import { ensurePlacesForCity, refreshNearbyPlacesLive } from './lib/places-population';
 import { getTripQuotaForUser, isPremiumEntitled, getMonthlyTripCap, setMonthlyTripCap, getCurrentMonthBoundaries } from './lib/trip-quota';
 import { summarizeSubscriptions, parseTripCap, MAX_MONTHLY_TRIP_CAP } from './lib/subscription';
+import { DEFAULT_CIRCLES, type CircleOwner, circleNameError, normalizeCircleName, renameInList, withoutInactiveCircles } from './lib/circles';
 import { mapRevenueCatEvent, resolveOdysUserId } from './lib/revenuecat-events';
 import { searchCities } from './lib/geocoding';
 import { sendPushNotification } from './lib/push-notifications';
@@ -55,6 +57,7 @@ import { interpretVibe, normalizeVibeText, vibeClient } from './lib/vibe-interpr
 import { AI_FREE_MONTHLY_LIMIT, aiUsesRemaining, reserveAiUse, releaseAiUse } from './lib/ai-quota';
 import { isCompleteParse, normalizeConfirmationText, parseConfirmation } from './lib/confirmation-parser';
 import { confirmationClient, interpretConfirmationWithClaude } from './lib/confirmation-interpreter';
+import { errorSummary } from './lib/errors';
 
 dotenv.config({ quiet: true });
 
@@ -237,7 +240,7 @@ async function authenticate(req: AuthedRequest, res: express.Response, next: exp
       // The app signs out on this exact code (lib/account-deletion.ts, isAccountGoneResponse).
       return res.status(401).json({ error: ACCOUNT_GONE_ERROR });
     }
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'session user lookup failed');
     return res.status(503).json({ error: 'Service temporarily unavailable' });
   }
@@ -302,9 +305,11 @@ function reportError(err: unknown, req: AuthedRequest, message: string) {
 // the raw resource name has no legitimate client use (only "does a photo exist, so is it worth
 // requesting the proxy thumbnail" does), so this is the one place it gets collapsed to a
 // boolean before crossing the wire, on every recommendation response.
-function stripPhotoRef(places: any[]): any[] {
-  return places.map((p: any) => {
-    const { photoRef, ...rest } = p.toObject ? p.toObject() : p;
+// Takes Mongoose documents or plain aggregation rows.
+function stripPhotoRef(places: object[]): Record<string, unknown>[] {
+  return places.map((p) => {
+    const plain = 'toObject' in p && typeof p.toObject === 'function' ? p.toObject() : p;
+    const { photoRef, ...rest } = plain as Record<string, unknown>;
     return { ...rest, hasPhoto: !!photoRef };
   });
 }
@@ -376,7 +381,7 @@ app.post('/api/auth/login', strictLimiter, async (req: AuthedRequest, res: expre
     const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET as string, { expiresIn: '30d' });
     req.log.info({ event: 'user_login', userId: user._id.toString(), isNewUser }, 'user login');
     res.json({ user, token });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'login failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -446,7 +451,7 @@ app.post('/api/auth/google', strictLimiter, async (req: AuthedRequest, res: expr
     const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET as string, { expiresIn: '30d' });
     req.log.info({ event: 'user_login', userId: user._id.toString(), isNewUser, provider: 'google' }, 'user login');
     res.json({ user, token });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'google login failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -466,7 +471,7 @@ app.get('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
     // syncProfileFromServer (the client-side consumer) and app/(tabs)/trips.tsx (the display).
     const tripQuota = await getTripQuotaForUser(user);
     res.json({ ...user.toObject(), tripQuota });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'get user failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -500,7 +505,7 @@ app.put('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
     if (req.params.id !== req.userId) {
       return res.status(403).json({ error: 'Forbidden' });
     }
-    const updateData: Record<string, any> = {};
+    const updateData: Record<string, unknown> = {};
     for (const field of USER_UPDATABLE_FIELDS) {
       if (req.body[field] !== undefined) {
         updateData[field] = req.body[field];
@@ -520,8 +525,95 @@ app.put('/api/users/:id', authenticate, async (req: AuthedRequest, res: express.
       await Trip.updateMany({ user_id: req.userId }, { $set: { freeWindows: [], mutualNotifiedKeys: [] } });
     }
     res.json(user);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update user failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Custom circles (Premium, lib/circles.ts). A circle is a name stored in several lists, so a
+// rename or delete rewrites every one of this user's copies: their contacts' circle_tags, their
+// trips' sharedWithCircles, their own homebase/free-time sharing lists, and the circle picked
+// on friend requests they've sent that are still pending. `to: null` deletes.
+async function renameCircleEverywhere(userId: string, from: string, to: string | null) {
+  const user = await User.findById(userId);
+  if (!user) return null;
+  user.customCircles = renameInList(user.customCircles, from, to);
+  user.homebaseSharedCircles = renameInList(user.homebaseSharedCircles, from, to);
+  user.freeTimeSharedCircles = renameInList(user.freeTimeSharedCircles, from, to);
+  await user.save();
+  const rewrite = (field: string) => to === null
+    ? { $pull: { [field]: from } }
+    : { $set: { [`${field}.$[c]`]: to } };
+  const options = to === null ? {} : { arrayFilters: [{ c: from }] };
+  await Promise.all([
+    Contact.updateMany({ owner_user_id: userId, circle_tags: from }, rewrite('circle_tags'), options),
+    Trip.updateMany({ user_id: userId, sharedWithCircles: from }, rewrite('sharedWithCircles'), options),
+    FriendRequest.updateMany(
+      { from_user_id: userId, status: 'pending', circle_tag: from },
+      { $set: { circle_tag: to ?? DEFAULT_CIRCLES[0] } }
+    )
+  ]);
+  return user;
+}
+
+async function sendUserProfile(res: express.Response, user: mongoose.HydratedDocument<IUser>) {
+  const tripQuota = await getTripQuotaForUser(user);
+  res.json({ ...user.toObject(), tripQuota });
+}
+
+app.post('/api/users/me/circles', authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!isPremiumEntitled(user)) return res.status(403).json({ error: 'PREMIUM_REQUIRED' });
+    const name = normalizeCircleName(req.body?.name);
+    const problem = circleNameError(name, user.customCircles || []);
+    if (problem) return res.status(400).json({ error: problem });
+    user.customCircles = [...(user.customCircles || []), name!];
+    await user.save();
+    req.log.info({ event: 'circle_created', count: user.customCircles.length }, 'custom circle created');
+    await sendUserProfile(res, user);
+  } catch (error) {
+    reportError(error, req, 'create circle failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.put('/api/users/me/circles/:name', authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const from = String(req.params.name);
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!isPremiumEntitled(user)) return res.status(403).json({ error: 'PREMIUM_REQUIRED' });
+    if (!(user.customCircles || []).includes(from)) return res.status(404).json({ error: 'Circle not found' });
+    const to = normalizeCircleName(req.body?.name);
+    const problem = circleNameError(to, user.customCircles || [], from);
+    if (problem) return res.status(400).json({ error: problem });
+    if (to === from) return sendUserProfile(res, user);
+    const updated = await renameCircleEverywhere(req.userId!, from, to);
+    if (!updated) return res.status(404).json({ error: 'User not found' });
+    req.log.info({ event: 'circle_renamed' }, 'custom circle renamed');
+    await sendUserProfile(res, updated);
+  } catch (error) {
+    reportError(error, req, 'rename circle failed');
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Not Premium-gated: removing your own data is always allowed.
+app.delete('/api/users/me/circles/:name', authenticate, async (req: AuthedRequest, res: express.Response) => {
+  try {
+    const name = String(req.params.name);
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!(user.customCircles || []).includes(name)) return res.status(404).json({ error: 'Circle not found' });
+    const updated = await renameCircleEverywhere(req.userId!, name, null);
+    if (!updated) return res.status(404).json({ error: 'User not found' });
+    req.log.info({ event: 'circle_deleted', count: updated.customCircles.length }, 'custom circle deleted');
+    await sendUserProfile(res, updated);
+  } catch (error) {
+    reportError(error, req, 'delete circle failed');
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -541,9 +633,9 @@ app.post('/api/users/me/push-token', authenticate, async (req: AuthedRequest, re
     }
     await User.findByIdAndUpdate(req.userId, { $set: { expoPushToken: token } });
     res.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'save push token failed');
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -559,9 +651,9 @@ app.post('/api/users/me/app-access', authenticate, async (req: AuthedRequest, re
     const lastAppAccess = new Date();
     await User.findByIdAndUpdate(req.userId, { $set: { lastAppAccess } });
     res.json({ success: true, lastAppAccess });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'save app access timestamp failed');
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -593,7 +685,7 @@ async function saveQuotaCarryover(userId: string, email: string | null | undefin
 // cap, the Subscription screen and the admin counts all see them, then drop the carryover (the
 // rows now carry it, and would carry it again if this account is deleted too). Best-effort:
 // failing here must not fail the sign-up.
-async function applyQuotaCarryover(user: { _id: any; email?: string | null }, log: any) {
+async function applyQuotaCarryover(user: { _id: mongoose.Types.ObjectId | string; email?: string | null }, log: Logger) {
   try {
     if (!user.email) return;
     const { start } = getCurrentMonthBoundaries();
@@ -607,11 +699,11 @@ async function applyQuotaCarryover(user: { _id: any; email?: string | null }, lo
   }
 }
 
-async function deleteAccountData(userId: string, log: any): Promise<Record<string, number> | null> {
+async function deleteAccountData(userId: string, log: Logger): Promise<Record<string, number> | null> {
   const user = await User.findById(userId).select('email');
   if (!user) return null;
   await saveQuotaCarryover(userId, user.email);
-  const ownTripIds = (await Trip.find({ user_id: userId }).distinct('_id')).map((id: any) => id.toString());
+  const ownTripIds = (await Trip.find({ user_id: userId }).distinct('_id')).map((id) => id.toString());
   const affected: Record<string, number> = {};
   for (const step of buildAccountDeletionPlan(userId, ownTripIds, user.email)) {
     const model = ACCOUNT_DELETION_MODELS[step.model];
@@ -650,7 +742,7 @@ app.delete('/api/users/me', strictLimiter, authenticate, async (req: AuthedReque
     // Counts only — the point of the log line is "it happened and what it touched", not who.
     req.log.info({ event: 'account_deleted', via: 'app', affected }, 'account deleted');
     res.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'delete account failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -668,7 +760,7 @@ app.post('/api/account-deletion-requests', strictLimiter, async (req: AuthedRequ
     await AccountDeletionRequest.updateOne({ email }, { $setOnInsert: { email, createdAt: new Date() } }, { upsert: true });
     req.log.info({ event: 'account_deletion_requested' }, 'account deletion requested via web form');
     res.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create account deletion request failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -678,7 +770,7 @@ app.post('/api/account-deletion-requests', strictLimiter, async (req: AuthedRequ
 // Trip.baseLocations expects — never throws on malformed input, just drops invalid entries,
 // since a bad anchor point should degrade to "no anchor for this trip" (the existing
 // static-distanceKm fallback), not fail the whole trip create/update.
-function parseBaseLocations(raw: any): any[] {
+function parseBaseLocations(raw: unknown): ITrip['baseLocations'] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter(b => b && typeof b.lat === 'number' && typeof b.lng === 'number'
@@ -698,7 +790,7 @@ app.get('/api/trips', authenticate, async (req: AuthedRequest, res: express.Resp
   try {
     const trips = await Trip.find({ user_id: req.userId });
     res.json(trips);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list trips failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -752,7 +844,7 @@ app.post('/api/trips', authenticate, async (req: AuthedRequest, res: express.Res
     res.json(trip);
     // After the response: alerts are a side effect, not something the creator waits on.
     void notifyTripOverlaps(trip, req.log);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create trip failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -792,15 +884,15 @@ app.post('/api/trips/parse-confirmation', strictLimiter, authenticate, async (re
           };
           source = 'claude';
         }
-      } catch (err: any) {
-        req.log.warn({ err: { name: err?.name, status: err?.status } }, 'confirmation interpretation fell back to regex');
+      } catch (err) {
+        req.log.warn({ err: errorSummary(err) }, 'confirmation interpretation fell back to regex');
       }
     }
     if (reserved && source !== 'claude') await releaseAiUse(req.userId!);
     req.log.info({ event: 'confirmation_parsed', source, found: !!result, hasDestination: !!result?.destination }, 'confirmation parsed');
     if (!result) return res.status(422).json({ error: 'NOTHING_FOUND', aiLimited });
     res.json({ ...result, startDate: result.startDate.toISOString(), endDate: result.endDate.toISOString(), source, aiLimited });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'parse confirmation failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -809,7 +901,7 @@ app.post('/api/trips/parse-confirmation', strictLimiter, authenticate, async (re
 app.put('/api/trips/:id', authenticate, async (req: AuthedRequest, res: express.Response) => {
   try {
     const { destination, startDate, endDate, timezone, sharedWithCircles, baseLocations } = req.body;
-    const updateData: any = {};
+    const updateData: Partial<ITrip> = {};
     if (destination !== undefined) updateData.destination = destination;
     if (startDate !== undefined) updateData.start_date = new Date(startDate);
     if (endDate !== undefined) updateData.end_date = new Date(endDate);
@@ -832,7 +924,7 @@ app.put('/api/trips/:id', authenticate, async (req: AuthedRequest, res: express.
     if (destination !== undefined || startDate !== undefined || endDate !== undefined || sharedWithCircles !== undefined) {
       void notifyTripOverlaps(trip, req.log);
     }
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update trip failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -852,7 +944,7 @@ app.delete('/api/trips/:id', authenticate, async (req: AuthedRequest, res: expre
     // trip leaves the participant with a permanently empty trip pointing at a now-404ing id.
     await Trip.deleteMany({ linkedTripId: trip._id });
     res.json({ success: true, message: 'Trip deleted successfully' });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'delete trip failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -878,7 +970,7 @@ app.post('/api/trips/:tripId/dismissed-slots', authenticate, async (req: AuthedR
       return res.status(404).json({ error: 'Trip not found' });
     }
     res.json({ dismissedSlots: trip.dismissedSlots });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'dismiss slot failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -895,26 +987,28 @@ app.delete('/api/trips/:tripId/dismissed-slots/:slotKey', authenticate, async (r
       return res.status(404).json({ error: 'Trip not found' });
     }
     res.json({ dismissedSlots: trip.dismissedSlots });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'restore dismissed slot failed');
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-function toPresenceTrip(t: any): PresenceTrip {
+// `owner` (the trip's user, with customCircles + subscription) drops their lapsed custom
+// circles from the trip's sharing — see lib/circles.ts.
+function toPresenceTrip(t: Pick<ITrip, '_id' | 'user_id' | 'destination' | 'start_date' | 'end_date' | 'sharedWithCircles' | 'linkedTripId'>, owner?: CircleOwner | null): PresenceTrip {
   return {
     id: t._id.toString(),
     userId: t.user_id.toString(),
     destination: t.destination,
     start: t.start_date,
     end: t.end_date,
-    sharedWithCircles: t.sharedWithCircles || [],
+    sharedWithCircles: withoutInactiveCircles(t.sharedWithCircles, owner),
     linkedTripId: t.linkedTripId ? t.linkedTripId.toString() : null
   };
 }
 
-function toPresenceUser(u: any): PresenceUser {
-  return { id: u._id.toString(), name: u.full_name || u.email, homebase: u.homebase, homebaseSharedCircles: u.homebaseSharedCircles || [] };
+function toPresenceUser(u: Pick<IUser, '_id' | 'full_name' | 'email' | 'homebase' | 'homebaseSharedCircles' | 'customCircles' | 'subscription'>): PresenceUser {
+  return { id: u._id.toString(), name: u.full_name || u.email, homebase: u.homebase, homebaseSharedCircles: withoutInactiveCircles(u.homebaseSharedCircles, u) };
 }
 
 // Overlap alerts (docs/differentiation-plan.md, D1): after a trip is created, or its city,
@@ -922,7 +1016,7 @@ function toPresenceUser(u: any): PresenceUser {
 // is allowed to know. Each pair is recorded on both trips involved (Trip.overlapNotifiedKeys)
 // so neither trip re-announces it. Best-effort, never fails the trip request; free for
 // everyone. Pushes go only to users with a push token, but the pair is recorded either way.
-async function notifyTripOverlaps(tripDoc: any, log: any) {
+async function notifyTripOverlaps(tripDoc: ITrip, log: Logger) {
   try {
     const trip = toPresenceTrip(tripDoc);
     if (trip.linkedTripId || trip.end.getTime() < Date.now()) return;
@@ -930,7 +1024,7 @@ async function notifyTripOverlaps(tripDoc: any, log: any) {
       Contact.find({ contact_user_id: trip.userId }).select('owner_user_id circle_tags'),
       Contact.find({ owner_user_id: trip.userId, contact_user_id: { $exists: true, $ne: null } }).select('contact_user_id circle_tags')
     ]);
-    const index = (rows: any[], idField: string) => {
+    const index = (rows: { circle_tags?: string[]; owner_user_id?: unknown; contact_user_id?: unknown }[], idField: 'owner_user_id' | 'contact_user_id') => {
       const m = new Map<string, Set<string>>();
       for (const r of rows) {
         const id = r[idField]?.toString();
@@ -948,30 +1042,31 @@ async function notifyTripOverlaps(tripDoc: any, log: any) {
 
     const cityRegex = { $regex: escapeRegExp(cityNeedle(trip.destination)), $options: 'i' };
     const [others, otherTripDocs, owner] = await Promise.all([
-      User.find({ _id: { $in: otherIds } }).select('full_name email homebase homebaseSharedCircles expoPushToken'),
+      User.find({ _id: { $in: otherIds } }).select('full_name email homebase homebaseSharedCircles customCircles subscription expoPushToken'),
       Trip.find({
         user_id: { $in: otherIds }, destination: cityRegex, linkedTripId: null,
         start_date: { $lte: trip.end }, end_date: { $gte: trip.start }
       }),
-      User.findById(trip.userId).select('full_name email expoPushToken')
+      User.findById(trip.userId).select('full_name email expoPushToken customCircles subscription')
     ]);
     if (!owner) return;
+    trip.sharedWithCircles = withoutInactiveCircles(trip.sharedWithCircles, owner);
+    const othersById = new Map(others.map((u) => [u._id.toString(), u]));
     const overlaps = findTripOverlaps({
       trip,
       others: others.map(toPresenceUser),
-      otherTrips: otherTripDocs.map(toPresenceTrip),
+      otherTrips: otherTripDocs.map((t) => toPresenceTrip(t, othersById.get(t.user_id.toString()))),
       circlesOthersPutOwnerIn,
       circlesOwnerPutOthersIn,
       notifiedKeys: tripDoc.overlapNotifiedKeys || []
     });
     if (overlaps.length === 0) return;
 
-    const othersById = new Map(others.map((u: any) => [u._id.toString(), u]));
     const ownerName = owner.full_name || owner.email;
     const sends: Promise<void>[] = [];
     const ownKeys: string[] = [];
     for (const o of overlaps) {
-      const other: any = othersById.get(o.otherUserId);
+      const other = othersById.get(o.otherUserId);
       if (!other) continue;
       ownKeys.push(overlapNotificationKey(o.otherUserId, trip.destination));
       if (o.toOwner && owner.expoPushToken) {
@@ -998,8 +1093,8 @@ async function notifyTripOverlaps(tripDoc: any, log: any) {
   }
 }
 
-function windowsOf(trip: any): TimeWindow[] {
-  return (trip?.freeWindows || []).map((w: any) => ({ start: new Date(w.start), end: new Date(w.end) }));
+function windowsOf(trip: Pick<ITrip, 'freeWindows'> | null | undefined): TimeWindow[] {
+  return (trip?.freeWindows || []).map((w) => ({ start: new Date(w.start), end: new Date(w.end) }));
 }
 
 // Circles each of `ids` filed the given user under (their Contact rows pointing at the user).
@@ -1041,11 +1136,11 @@ app.put('/api/trips/:id/free-windows', authenticate, async (req: AuthedRequest, 
     }
     const windows = parseFreeWindowsPayload(req.body?.windows, trip.start_date, trip.end_date);
     if (!windows) return res.status(400).json({ error: 'windows must be an array of { start, end } ISO strings' });
-    trip.freeWindows = windows as any;
+    trip.freeWindows = windows;
     await trip.save();
     res.json({ freeWindows: serializeWindows(windows) });
     void notifyMutualWindows(trip, req.log);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update free windows failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1056,7 +1151,7 @@ app.put('/api/trips/:id/free-windows', authenticate, async (req: AuthedRequest, 
 // already see (sharer-driven, like overlap alerts), and only when both share free time with
 // each other. Free plan: told a window exists, without the times. One push per pair per window
 // (Trip.mutualNotifiedKeys on the recipient's trip). Best-effort.
-async function notifyMutualWindows(tripDoc: any, log: any) {
+async function notifyMutualWindows(tripDoc: ITrip, log: Logger) {
   try {
     const trip = toPresenceTrip(tripDoc);
     const mine = windowsOf(tripDoc);
@@ -1067,21 +1162,21 @@ async function notifyMutualWindows(tripDoc: any, log: any) {
       start_date: { $lte: trip.end }, end_date: { $gte: trip.start }
     });
     if (theirTrips.length === 0) return;
-    const otherIds = Array.from(new Set(theirTrips.map((t: any) => t.user_id.toString())));
+    const otherIds = Array.from(new Set(theirTrips.map((t) => t.user_id.toString())));
     const [owner, others, theyPutOwnerIn, ownerPutThemIn] = await Promise.all([
-      User.findById(trip.userId).select('full_name email expoPushToken freeTimeSharedCircles subscription'),
-      User.find({ _id: { $in: otherIds } }).select('full_name email expoPushToken freeTimeSharedCircles subscription'),
+      User.findById(trip.userId).select('full_name email expoPushToken freeTimeSharedCircles customCircles subscription'),
+      User.find({ _id: { $in: otherIds } }).select('full_name email expoPushToken freeTimeSharedCircles customCircles subscription'),
       circlesTheyPutMeIn(trip.userId, otherIds),
       circlesIPutThemIn(trip.userId, otherIds)
     ]);
     if (!owner) return;
-    const othersById = new Map(others.map((u: any) => [u._id.toString(), u]));
+    const othersById = new Map(others.map((u) => [u._id.toString(), u]));
     let pushes = 0;
     for (const theirTrip of theirTrips) {
       const otherId = theirTrip.user_id.toString();
-      const other: any = othersById.get(otherId);
+      const other = othersById.get(otherId);
       if (!other) continue;
-      if (!freeTimeVisibleBetween(owner.freeTimeSharedCircles, ownerPutThemIn.get(otherId), other.freeTimeSharedCircles, theyPutOwnerIn.get(otherId))) continue;
+      if (!freeTimeVisibleBetween(withoutInactiveCircles(owner.freeTimeSharedCircles, owner), ownerPutThemIn.get(otherId), withoutInactiveCircles(other.freeTimeSharedCircles, other), theyPutOwnerIn.get(otherId))) continue;
       const mutual = intersectWindows(mine, windowsOf(theirTrip)).filter(w => minutesOf(w) >= MUTUAL_PUSH_MIN_MINUTES && w.end.getTime() > Date.now());
       if (mutual.length === 0) continue;
       const first = mutual[0];
@@ -1089,9 +1184,9 @@ async function notifyMutualWindows(tripDoc: any, log: any) {
       const sides = [
         // The owner hears about the other person only if that person's trip is shared with them.
         { recipient: owner, recipientTrip: tripDoc, about: other, aboutId: otherId,
-          visible: sharesWith(theirTrip.sharedWithCircles, theyPutOwnerIn.get(otherId)), tz: tripDoc.timezone },
+          visible: sharesWith(withoutInactiveCircles(theirTrip.sharedWithCircles, other), theyPutOwnerIn.get(otherId)), tz: tripDoc.timezone },
         { recipient: other, recipientTrip: theirTrip, about: owner, aboutId: trip.userId,
-          visible: sharesWith(tripDoc.sharedWithCircles, ownerPutThemIn.get(otherId)), tz: theirTrip.timezone }
+          visible: sharesWith(withoutInactiveCircles(tripDoc.sharedWithCircles, owner), ownerPutThemIn.get(otherId)), tz: theirTrip.timezone }
       ];
       for (const side of sides) {
         if (!side.visible) continue;
@@ -1161,7 +1256,7 @@ app.get('/api/friends-nearby', authenticate, async (req: AuthedRequest, res: exp
     // what of each is visible to me (the same rule the overlap alerts use).
     const range = startDate && endDate && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime())
       ? { start: startDate, end: endDate } : null;
-    const tripFilter: any = {
+    const tripFilter: Record<string, unknown> = {
       user_id: { $in: candidateIds },
       destination: cityRegex,
       sharedWithCircles: { $ne: [] }
@@ -1174,34 +1269,35 @@ app.get('/api/friends-nearby', authenticate, async (req: AuthedRequest, res: exp
       User.find({ _id: { $in: candidateIds }, homebase: cityRegex, homebaseSharedCircles: { $ne: [] } }),
       Trip.find(tripFilter)
     ]);
-    const presenceTrips = tripDocs.map(toPresenceTrip);
-    const ownerIds = new Set([...homebaseUsers.map((u: any) => u._id.toString()), ...presenceTrips.map(t => t.userId)]);
+    const ownerIds = new Set([...homebaseUsers.map((u) => u._id.toString()), ...tripDocs.map((t) => t.user_id.toString())]);
     const owners = await User.find({ _id: { $in: Array.from(ownerIds) } });
+    const ownersById = new Map(owners.map((u) => [u._id.toString(), u]));
+    const presenceTrips = tripDocs.map((t) => toPresenceTrip(t, ownersById.get(t.user_id.toString())));
 
     // Mutual free windows (D3): only between people who share free time with each other, and
     // only against trips of theirs I can already see here. Free plan: the count; Premium: the times.
-    const myTripFilter: any = { user_id: req.userId, destination: cityRegex, 'freeWindows.0': { $exists: true } };
+    const myTripFilter: Record<string, unknown> = { user_id: req.userId, destination: cityRegex, 'freeWindows.0': { $exists: true } };
     if (range) {
       myTripFilter.start_date = { $lte: range.end };
       myTripFilter.end_date = { $gte: range.start };
     }
     const [me, myTrips, iPutThemIn] = await Promise.all([
-      User.findById(req.userId).select('freeTimeSharedCircles subscription'),
+      User.findById(req.userId).select('freeTimeSharedCircles customCircles subscription'),
       Trip.find(myTripFilter).select('freeWindows'),
       circlesIPutThemIn(req.userId as string, Array.from(ownerIds))
     ]);
     const myWindows = myTrips.flatMap(windowsOf);
-    const tripDocById = new Map(tripDocs.map((t: any) => [t._id.toString(), t]));
+    const tripDocById = new Map(tripDocs.map((t) => [t._id.toString(), t]));
     const viewerIsPremium = isPremiumEntitled(me);
 
-    const results = new Map<string, any>();
+    const results = new Map<string, NearbyFriendEntry>();
     for (const u of owners) {
       const id = u._id.toString();
       const visible = visiblePresence(toPresenceUser(u), presenceTrips, city, circlesByOwner.get(id), range);
       const matches = visible.map(m => m.type === 'visiting' ? { type: m.type, startDate: m.startDate, endDate: m.endDate } : m);
       if (matches.length === 0) continue;
-      const entry: any = { userId: id, name: u.full_name || u.email, avatarUrl: u.avatar_url, matches };
-      if (myWindows.length > 0 && freeTimeVisibleBetween(me?.freeTimeSharedCircles, iPutThemIn.get(id), u.freeTimeSharedCircles, circlesByOwner.get(id))) {
+      const entry: NearbyFriendEntry = { userId: id, name: u.full_name || u.email, avatarUrl: u.avatar_url, matches };
+      if (myWindows.length > 0 && freeTimeVisibleBetween(withoutInactiveCircles(me?.freeTimeSharedCircles, me), iPutThemIn.get(id), withoutInactiveCircles(u.freeTimeSharedCircles, u), circlesByOwner.get(id))) {
         const theirWindows = visible.flatMap(m => m.type === 'visiting' ? windowsOf(tripDocById.get(m.tripId)) : []);
         const mutual = intersectWindows(myWindows, theirWindows).filter(w => w.end.getTime() > Date.now());
         if (mutual.length > 0) {
@@ -1213,7 +1309,7 @@ app.get('/api/friends-nearby', authenticate, async (req: AuthedRequest, res: exp
     }
 
     res.json(Array.from(results.values()));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'friends nearby lookup failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1246,18 +1342,32 @@ function decryptField(value: string | undefined, key: Buffer | null): string | u
 // return the organizer's name/avatar alongside each event) — in that case it's a
 // sub-document with its own _id instead. Handle both shapes so this stays the one shared
 // decrypt path for every route above rather than forking per-route.
-function creatorIdOf(createdBy: any): string {
+// An event as decryptEvents sees it — `created_by` may be populated (see the note above).
+type EventRow = { created_by: { _id?: unknown; toString(): string }; title?: string; location?: string; place_name?: string } & Record<string, unknown>;
+
+// One entry of GET /api/friends-nearby (the client's NearbyFriend in lib/trip-types.ts).
+interface NearbyFriendEntry {
+  userId: string;
+  name?: string;
+  avatarUrl?: string;
+  matches: unknown[];
+  mutualWindowCount?: number;
+  mutualWindows?: { start: string; end: string }[];
+}
+
+function creatorIdOf(createdBy: { _id?: unknown; toString(): string }): string {
   return (createdBy && createdBy._id ? createdBy._id : createdBy).toString();
 }
 
-async function decryptEvents(events: any[]): Promise<any[]> {
-  const uniqueCreatorIds = Array.from(new Set(events.map(e => creatorIdOf(e.created_by))));
+// Takes event documents or lean rows; returns plain objects with the text fields decrypted.
+async function decryptEvents(events: object[]): Promise<Record<string, unknown>[]> {
+  const uniqueCreatorIds = Array.from(new Set((events as EventRow[]).map(e => creatorIdOf(e.created_by))));
   const keysByCreator = new Map<string, Buffer | null>();
   for (const id of uniqueCreatorIds) {
     keysByCreator.set(id, await getUserDataKeyIfExists(id));
   }
   return events.map(e => {
-    const obj = e.toObject ? e.toObject() : e;
+    const obj = ('toObject' in e && typeof e.toObject === 'function' ? e.toObject() : e) as EventRow;
     const key = keysByCreator.get(creatorIdOf(obj.created_by)) ?? null;
     return {
       ...obj,
@@ -1278,7 +1388,7 @@ app.get('/api/events/invited', authenticate, async (req: AuthedRequest, res: exp
       .sort({ start_time: 1 })
       .populate<{ created_by: PopulatedEventCreator }>('created_by', 'full_name avatar_url');
     res.json(await decryptEvents(events));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list invited events failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1304,7 +1414,7 @@ app.get('/api/trips/:tripId/events', authenticate, async (req: AuthedRequest, re
       : { trip_id: trip._id };
     const events = await Event.find(query).sort({ start_time: 1 });
     res.json(await decryptEvents(events));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list trip events failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1322,7 +1432,7 @@ app.post('/api/trips/:tripId/events', authenticate, async (req: AuthedRequest, r
       return res.status(400).json({ error: 'title, startTime, and endTime are required' });
     }
 
-    let participants: { user_id: any; invited_by: string; status: string }[] = [];
+    let participants: { user_id: mongoose.Types.ObjectId; invited_by: string; status: string }[] = [];
     if (Array.isArray(participantContactIds) && participantContactIds.length > 0) {
       const contacts = await Contact.find({
         _id: { $in: participantContactIds },
@@ -1341,7 +1451,7 @@ app.post('/api/trips/:tripId/events', authenticate, async (req: AuthedRequest, r
         });
       }
       participants = contacts.map(c => ({
-        user_id: c.contact_user_id,
+        user_id: c.contact_user_id!,
         invited_by: req.userId as string,
         status: 'pending'
       }));
@@ -1393,7 +1503,7 @@ app.post('/api/trips/:tripId/events', authenticate, async (req: AuthedRequest, r
     // Return the plaintext values already in hand rather than re-decrypting — this request
     // already knows them, so there's no need for a second data-key lookup.
     res.json({ ...event.toObject(), title, place_name: placeName, location });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create event failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1449,7 +1559,7 @@ app.post('/api/trips/:tripId/events/import', authenticate, async (req: AuthedReq
       'calendar events imported'
     );
     res.json(await decryptEvents(imported));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'import events failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1500,19 +1610,19 @@ app.put('/api/events/:id', authenticate, async (req: AuthedRequest, res: express
         });
       }
       event.participants = contacts.map(c => {
-        const existing = event.participants.find((p: any) => p.user_id.toString() === c.contact_user_id!.toString());
+        const existing = event.participants.find((p) => p.user_id.toString() === c.contact_user_id!.toString());
         return {
           user_id: c.contact_user_id!,
-          invited_by: existing ? existing.invited_by : (req.userId as any),
-          status: existing ? existing.status : 'pending'
+          invited_by: existing ? existing.invited_by : new mongoose.Types.ObjectId(req.userId),
+          status: existing ? existing.status : 'pending' as const
         };
-      }) as any;
+      });
     }
 
     await event.save();
     const [decrypted] = await decryptEvents([event]);
     res.json(decrypted);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update event failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1563,7 +1673,7 @@ app.put('/api/events/:id/respond', authenticate, async (req: AuthedRequest, res:
     }
 
     res.json(event);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'respond to event failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1583,7 +1693,7 @@ app.delete('/api/events/:id', authenticate, async (req: AuthedRequest, res: expr
       await Trip.deleteMany({ linkedTripId: event.trip_id });
     }
     res.json({ success: true, message: 'Event deleted successfully' });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'delete event failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1636,7 +1746,7 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
     }
 
     const isOrganizer = event.created_by.toString() === req.userId;
-    const isParticipant = event.participants.some((p: any) => p.user_id.toString() === req.userId);
+    const isParticipant = event.participants.some((p) => p.user_id.toString() === req.userId);
     if (!isOrganizer && !isParticipant) {
       return res.status(404).json({ error: 'Event not found' });
     }
@@ -1648,7 +1758,7 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
 
     const participantUserIds = Array.from(new Set([
       event.created_by.toString(),
-      ...event.participants.map((p: any) => p.user_id.toString())
+      ...event.participants.map((p) => p.user_id.toString())
     ]));
     const users = await User.find({ _id: { $in: participantUserIds } });
 
@@ -1666,7 +1776,7 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
     // Per-participant intersection-size fields are computed here but deliberately never
     // included in the final $project below — only the combined jointScore leaves this
     // aggregation, so no participant's individual match strength is ever attributable.
-    const scoreFields: any = {};
+    const scoreFields: Record<string, unknown> = {};
     const scoreFieldNames: string[] = [];
     users.forEach((u, idx) => {
       const field = `_matchCount${idx}`;
@@ -1692,7 +1802,7 @@ app.post('/api/events/:id/recommendations', authenticate, async (req: AuthedRequ
     // doesn't always surface the identical place first, but keeps curated/google ahead of
     // generated filler rather than fully randomizing across the source-priority ordering above.
     res.json(stripPhotoRef(tieredShuffle(places)));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'joint recommendation failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1724,7 +1834,7 @@ app.post('/api/recommendations/interpret', authenticate, async (req: AuthedReque
     const useClaude = !!client && (premium || reserved);
     const result = await interpretVibe(text, {
       client: useClaude ? client : null,
-      onClaudeError: (err) => req.log.warn({ err: { name: (err as any)?.name, status: (err as any)?.status } }, 'vibe interpretation fell back to keywords')
+      onClaudeError: (err) => req.log.warn({ err: errorSummary(err) }, 'vibe interpretation fell back to keywords')
     });
     if (reserved && result.source !== 'claude') await releaseAiUse(req.userId!);
     req.log.info({ event: 'vibe_interpreted', source: result.source, tagCount: result.tags.length }, 'vibe interpreted');
@@ -1733,7 +1843,7 @@ app.post('/api/recommendations/interpret', authenticate, async (req: AuthedReque
     const counters = reserved ? await User.findById(req.userId).select('aiMonth aiCount') : user;
     const aiRemaining = premium || !client ? null : aiUsesRemaining(counters ?? {});
     res.json({ ...result, aiLimited, aiRemaining, aiLimit: AI_FREE_MONTHLY_LIMIT });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'vibe interpretation failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1767,7 +1877,7 @@ app.post('/api/recommendations', authenticate, async (req: AuthedRequest, res: e
     // of tags the user picks in the moment ("just show me Museums") instead of always falling
     // back to their saved preference profile — same $setIntersection scoring either way.
     const tags = Array.isArray(tagOverride) && tagOverride.length > 0
-      ? tagOverride.filter((t: any) => typeof t === 'string')
+      ? tagOverride.filter((t) => typeof t === 'string')
       : flattenPreferenceTags(user.preferences);
 
     // Real anchor point resolution, highest-precision first: an explicit override (the Home
@@ -1798,7 +1908,7 @@ app.post('/api/recommendations', authenticate, async (req: AuthedRequest, res: e
     // hotel/city location — see the anchor-chaining note in trips.tsx's recommendation-fetch
     // effect for why (e.g. proposing dinner near the afternoon activity, not just near the hotel).
     const projectStage = { $project: { name: 1, city: 1, category: 1, genre: 1, rating: 1, description: 1, estimatedDuration: 1, distanceKm: 1, matchScore: 1, source: 1, location: 1, address: 1, photoRef: 1 } };
-    const pipeline = anchor
+    const pipeline: PipelineStage[] = anchor
       ? [
           buildGeoNearStage(anchor, effectiveMaxDistanceKm, buildCityDurationQuery(city, durationMinutes, mealWindow)),
           { $addFields: { matchScore: { $size: { $setIntersection: ['$tags', tags] } } } },
@@ -1822,7 +1932,7 @@ app.post('/api/recommendations', authenticate, async (req: AuthedRequest, res: e
     // repeated slots on a trip don't always show the identical top place), but keeps
     // curated/google ranked ahead of generated filler rather than erasing that ordering.
     res.json(stripPhotoRef(tieredShuffle(places)));
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'solo recommendation failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1869,7 +1979,7 @@ app.get('/api/places/:id/photo', async (req: AuthedRequest, res: express.Respons
     res.set('Cache-Control', 'public, max-age=86400');
     const buffer = Buffer.from(await photoRes.arrayBuffer());
     res.send(buffer);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'place photo proxy failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1906,7 +2016,7 @@ app.get('/api/places/city-photo', async (req: AuthedRequest, res: express.Respon
 
     if (!place) return res.status(404).json({ error: 'No photo available for this city' });
     res.json({ placeId: place._id });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'city photo lookup failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1928,7 +2038,7 @@ app.get('/api/places/:id', async (req: AuthedRequest, res: express.Response) => 
     if (!place) return res.status(404).json({ error: 'Place not found' });
     const [result] = stripPhotoRef([place]);
     res.json({ ...result, matchScore: 0 });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'place lookup failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1939,7 +2049,7 @@ app.get('/api/contacts', authenticate, async (req: AuthedRequest, res: express.R
   try {
     const contacts = await Contact.find({ owner_user_id: req.userId });
     res.json(contacts);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list contacts failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1964,7 +2074,7 @@ app.post('/api/contacts', authenticate, async (req: AuthedRequest, res: express.
     });
     req.log.info({ event: 'contact_invited', userId: req.userId, contactId: contact._id.toString(), hasEmail: !!email }, 'contact invited');
     res.json(contact);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create contact failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1973,7 +2083,7 @@ app.post('/api/contacts', authenticate, async (req: AuthedRequest, res: express.
 app.put('/api/contacts/:id', authenticate, async (req: AuthedRequest, res: express.Response) => {
   try {
     const { name, circleTags, contactUserId } = req.body;
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
     if (name !== undefined) updateData.name = name;
     if (circleTags !== undefined) updateData.circle_tags = circleTags;
     if (contactUserId !== undefined) updateData.contact_user_id = contactUserId;
@@ -1987,7 +2097,7 @@ app.put('/api/contacts/:id', authenticate, async (req: AuthedRequest, res: expre
       return res.status(404).json({ error: 'Contact not found' });
     }
     res.json(contact);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update contact failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2000,7 +2110,7 @@ app.delete('/api/contacts/:id', authenticate, async (req: AuthedRequest, res: ex
       return res.status(404).json({ error: 'Contact not found' });
     }
     res.json({ success: true, message: 'Contact deleted successfully' });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'delete contact failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2043,12 +2153,12 @@ app.post('/api/suggestions', authenticate, async (req: AuthedRequest, res: expre
         await suggestion.save();
       }
       req.log.info({ event: 'suggestion_submitted', userId: req.userId, suggestionId: suggestion._id.toString(), kind, emailed: sent }, 'suggestion submitted');
-    } catch (mailError: any) {
+    } catch (mailError) {
       reportError(mailError, req, 'suggestion email notification failed');
     }
 
     res.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create suggestion failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2122,7 +2232,7 @@ app.post('/api/friend-requests', strictLimiter, authenticate, async (req: Authed
     }
 
     res.json(request);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'send friend request failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2134,7 +2244,7 @@ app.get('/api/friend-requests/incoming', authenticate, async (req: AuthedRequest
       .populate('from_user_id', 'full_name email avatar_url')
       .sort({ createdAt: -1 });
     res.json(requests);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list incoming friend requests failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2146,7 +2256,7 @@ app.get('/api/friend-requests/sent', authenticate, async (req: AuthedRequest, re
       .populate('to_user_id', 'full_name email avatar_url')
       .sort({ createdAt: -1 });
     res.json(requests);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list sent friend requests failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2219,7 +2329,7 @@ app.put('/api/friend-requests/:id/respond', authenticate, async (req: AuthedRequ
     await request.save();
     req.log.info({ event: 'friend_request_accepted', userId: req.userId, requestId: request._id.toString() }, 'friend request accepted');
     res.json(request);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'respond to friend request failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2233,13 +2343,13 @@ app.put('/api/friend-requests/:id/respond', authenticate, async (req: AuthedRequ
 // ever produces source: 'generated' filler (see lib/places-population.ts).
 app.get('/admin/api/places', adminLimiter, requireAdminToken, async (req: AuthedRequest, res: express.Response) => {
   try {
-    const filter: any = {};
+    const filter: Record<string, unknown> = {};
     if (typeof req.query.city === 'string' && req.query.city.trim()) {
       filter.city = { $regex: `^${escapeRegExp(req.query.city.trim())}$`, $options: 'i' };
     }
     const places = await Place.find(filter).sort({ city: 1, name: 1 });
     res.json(places);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list admin places failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2264,7 +2374,7 @@ app.post('/admin/api/places', adminLimiter, requireAdminToken, async (req: Authe
       source: 'curated'
     });
     res.json(place);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'create admin place failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2273,7 +2383,7 @@ app.post('/admin/api/places', adminLimiter, requireAdminToken, async (req: Authe
 app.put('/admin/api/places/:id', adminLimiter, requireAdminToken, async (req: AuthedRequest, res: express.Response) => {
   try {
     const { name, city, category, genre, rating, description, estimatedDuration, distanceKm } = req.body;
-    const updateData: any = { source: 'curated' };
+    const updateData: Record<string, unknown> = { source: 'curated' };
     if (name !== undefined) updateData.name = name;
     if (city !== undefined) updateData.city = city;
     if (rating !== undefined) updateData.rating = rating;
@@ -2296,7 +2406,7 @@ app.put('/admin/api/places/:id', adminLimiter, requireAdminToken, async (req: Au
       return res.status(404).json({ error: 'Place not found' });
     }
     res.json(place);
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'update admin place failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2309,7 +2419,7 @@ app.delete('/admin/api/places/:id', adminLimiter, requireAdminToken, async (req:
       return res.status(404).json({ error: 'Place not found' });
     }
     res.json({ success: true, message: 'Place deleted successfully' });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'delete admin place failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2335,7 +2445,7 @@ app.get('/admin/api/users/:id/subscription', adminLimiter, requireAdminToken, as
       return res.status(404).json({ error: 'User not found' });
     }
     res.json({ userId: user._id, email: user.email, subscription: user.subscription || null });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'get admin user subscription failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2367,7 +2477,7 @@ app.put('/admin/api/users/:id/subscription', adminLimiter, requireAdminToken, as
     }
     req.log.info({ event: 'admin_subscription_override', userId: user._id.toString(), subscription: user.subscription }, 'admin set user subscription');
     res.json({ userId: user._id, email: user.email, subscription: user.subscription || null });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'set admin user subscription failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2420,7 +2530,7 @@ app.post('/api/webhooks/revenuecat', async (req: AuthedRequest, res: express.Res
     );
     req.log.info({ ...logBase, userId, applied: write.modifiedCount > 0, subscription: result.subscription }, 'revenuecat webhook processed');
     res.json({ ok: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'revenuecat webhook failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2435,7 +2545,7 @@ const ADMIN_USER_LIST_LIMIT = 200;
 
 app.get('/admin/api/users', adminLimiter, requireAdminToken, async (req: AuthedRequest, res: express.Response) => {
   try {
-    const filter: any = {};
+    const filter: Record<string, unknown> = {};
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (q) {
       const rx = { $regex: escapeRegExp(q), $options: 'i' };
@@ -2457,20 +2567,20 @@ app.get('/admin/api/users', adminLimiter, requireAdminToken, async (req: AuthedR
     // of a getTripQuotaForUser round-trip per row.
     const { start, end } = getCurrentMonthBoundaries();
     const counts = await TripCreationEvent.aggregate([
-      { $match: { user_id: { $in: users.map((u: any) => u._id) }, createdAt: { $gte: start, $lt: end } } },
+      { $match: { user_id: { $in: users.map((u) => u._id) }, createdAt: { $gte: start, $lt: end } } },
       { $group: { _id: '$user_id', n: { $sum: 1 } } }
     ]);
-    const countByUser = new Map(counts.map((c: any) => [c._id.toString(), c.n]));
+    const countByUser = new Map(counts.map((c) => [c._id.toString(), c.n]));
 
     res.json({
-      users: users.map((u: any) => ({
+      users: users.map((u) => ({
         ...u,
         tripsThisMonth: countByUser.get(u._id.toString()) || 0,
         premiumEntitled: isPremiumEntitled(u)
       })),
       truncated: users.length === ADMIN_USER_LIST_LIMIT
     });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list admin users failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2479,7 +2589,7 @@ app.get('/admin/api/users', adminLimiter, requireAdminToken, async (req: AuthedR
 app.get('/admin/api/billing/summary', adminLimiter, requireAdminToken, async (req: AuthedRequest, res: express.Response) => {
   try {
     const users = await User.find({}).select('subscription').lean();
-    const summary = summarizeSubscriptions(users.map((u: any) => u.subscription));
+    const summary = summarizeSubscriptions(users.map((u) => u.subscription));
     const tripCap = await getMonthlyTripCap();
 
     // Free (non-entitled) users who've already used this month's full allowance — the
@@ -2490,11 +2600,11 @@ app.get('/admin/api/billing/summary', adminLimiter, requireAdminToken, async (re
       { $group: { _id: '$user_id', n: { $sum: 1 } } },
       { $match: { n: { $gte: tripCap } } }
     ]);
-    const entitledIds = new Set(users.filter((u: any) => isPremiumEntitled(u)).map((u: any) => u._id.toString()));
-    const freeUsersAtCap = atCapGroups.filter((g: any) => !entitledIds.has(g._id.toString())).length;
+    const entitledIds = new Set(users.filter((u) => isPremiumEntitled(u)).map((u) => u._id.toString()));
+    const freeUsersAtCap = atCapGroups.filter((g) => !entitledIds.has(g._id.toString())).length;
 
     res.json({ ...summary, tripCap, freeUsersAtCap, monthStart: start.toISOString(), monthEnd: end.toISOString() });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'admin billing summary failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2505,7 +2615,7 @@ app.get('/admin/api/billing/summary', adminLimiter, requireAdminToken, async (re
 app.get('/admin/api/app-config/trip-cap', adminLimiter, requireAdminToken, async (req: AuthedRequest, res: express.Response) => {
   try {
     res.json({ value: await getMonthlyTripCap(), max: MAX_MONTHLY_TRIP_CAP });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'get admin trip cap failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2520,7 +2630,7 @@ app.put('/admin/api/app-config/trip-cap', adminLimiter, requireAdminToken, async
     await setMonthlyTripCap(value);
     req.log.info({ event: 'admin_trip_cap_change', value }, 'admin set free-tier monthly trip cap');
     res.json({ value, max: MAX_MONTHLY_TRIP_CAP });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'set admin trip cap failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2535,10 +2645,10 @@ app.get('/admin/api/feedback', adminLimiter, requireAdminToken, async (req: Auth
     const items = await Suggestion.find(filter)
       .sort({ createdAt: -1 })
       .limit(ADMIN_USER_LIST_LIMIT)
-      .populate('user', 'email full_name')
+      .populate<{ user: { email?: string; full_name?: string } | null }>('user', 'email full_name')
       .lean();
     res.json({
-      feedback: items.map((s: any) => ({
+      feedback: items.map((s) => ({
         _id: s._id,
         kind: s.kind || 'suggestion',
         text: s.text,
@@ -2547,7 +2657,7 @@ app.get('/admin/api/feedback', adminLimiter, requireAdminToken, async (req: Auth
         user: s.user ? { email: s.user.email, full_name: s.user.full_name } : null
       }))
     });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list admin feedback failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2559,14 +2669,14 @@ app.get('/admin/api/deletion-requests', adminLimiter, requireAdminToken, async (
   try {
     const requests = await AccountDeletionRequest.find().sort({ createdAt: 1 }).limit(ADMIN_USER_LIST_LIMIT).lean();
     // Stored lowercased, but account emails are kept as typed at signup — match case-insensitively.
-    const withAccounts = await Promise.all(requests.map(async (r: any) => {
+    const withAccounts = await Promise.all(requests.map(async (r) => {
       const user = await User.findOne({ email: { $regex: `^${escapeRegExp(r.email)}$`, $options: 'i' } })
         .select('email full_name')
-        .lean() as any;
+        .lean();
       return { _id: r._id, email: r.email, createdAt: r.createdAt, user: user ? { _id: user._id, email: user.email, full_name: user.full_name } : null };
     }));
     res.json({ requests: withAccounts });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'list account deletion requests failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2582,7 +2692,7 @@ app.delete('/admin/api/deletion-requests/:id', adminLimiter, requireAdminToken, 
       return res.status(404).json({ error: 'Request not found' });
     }
     res.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'dismiss account deletion request failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2599,7 +2709,7 @@ app.delete('/admin/api/users/:id', adminLimiter, requireAdminToken, async (req: 
     }
     req.log.info({ event: 'account_deleted', via: 'admin', affected }, 'account deleted');
     res.json({ success: true, affected });
-  } catch (error: any) {
+  } catch (error) {
     reportError(error, req, 'admin delete account failed');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -2612,7 +2722,7 @@ Sentry.setupExpressErrorHandler(app);
 // Last stop for an unhandled error, after Sentry has captured it: log it and answer with a plain
 // JSON 500. Without this, Express's own error page would echo the stack trace to the caller
 // whenever NODE_ENV isn't "production".
-app.use((err: any, req: AuthedRequest, res: express.Response, next: express.NextFunction) => {
+app.use((err: unknown, req: AuthedRequest, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) return next(err);
   req.log.error({ err }, 'unhandled route error');
   res.status(500).json({ error: 'Internal server error' });

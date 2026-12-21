@@ -48,7 +48,7 @@ async function main() {
   for (const trip of all) {
     const destination = String(trip.destination || '').trim();
     if (!destination) { notFound++; continue; }
-    const city = (trip.baseLocations || []).find((b: any) => b.source === 'city');
+    const city = (trip.baseLocations || []).find((b: { source?: string; lat?: number; lng?: number }) => b.source === 'city');
     const coords = city && typeof city.lat === 'number' ? { lat: city.lat, lng: city.lng } : null;
     const key = `${destination}|${coords ? `${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}` : ''}`;
     if (!cache.has(key)) {

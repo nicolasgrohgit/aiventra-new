@@ -13,7 +13,8 @@ export interface Contact {
   createdAt?: string;
 }
 
-export const DEFAULT_CIRCLES = ['Family and Friends', 'Relatives', 'Work'];
+// Defined with the rest of the circle rules in lib/circles.ts; re-exported for older imports.
+export { DEFAULT_CIRCLES } from './circles';
 
 export const MOCK_CONTACTS: Contact[] = [
   {

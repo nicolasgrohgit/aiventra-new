@@ -26,4 +26,4 @@ const FriendRequestSchema = new Schema<IFriendRequest>({
 FriendRequestSchema.index({ to_user_id: 1, status: 1 });
 FriendRequestSchema.index({ from_user_id: 1, status: 1 });
 
-export default mongoose.models.FriendRequest || mongoose.model<IFriendRequest>('FriendRequest', FriendRequestSchema);
+export default (mongoose.models.FriendRequest as mongoose.Model<IFriendRequest>) || mongoose.model<IFriendRequest>('FriendRequest', FriendRequestSchema);

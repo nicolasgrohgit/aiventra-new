@@ -23,7 +23,6 @@ import { useSyncedCollection } from './useSyncedCollection';
 // along unmodeled.
 export interface ClientTrip extends TripMock {
   _id?: string;
-  [key: string]: any;
 }
 
 interface TripsContextType {
@@ -34,18 +33,39 @@ interface TripsContextType {
   // which this isn't. Patches only the one trip's dismissedSlots in local state after the API
   // call succeeds.
   toggleDismissedSlot: (tripId: string, slotKey: string, dismissed: boolean) => Promise<void>;
+  // Re-pulls trips from the server — for changes made server-side, like renaming a circle
+  // that trips are shared with (hooks/useCircles.ts).
+  refreshTrips: () => Promise<void>;
 }
 
 const TripsContext = createContext<TripsContextType>({
   trips: [],
   setTrips: () => {},
-  toggleDismissedSlot: async () => {}
+  toggleDismissedSlot: async () => {},
+  refreshTrips: async () => {}
 });
 
 export const useTrips = () => useContext(TripsContext);
 
-const parseServerTrips = (tripsData: any[]): ClientTrip[] =>
-  tripsData.map((t: any) => ({
+// A trip document as GET /api/trips returns it (models/Trip.ts, dates as ISO strings).
+interface ServerTrip extends Omit<ClientTrip, 'id' | 'startDate' | 'endDate' | 'timezone' | 'sharedWithCircles'> {
+  _id: string;
+  start_date: string;
+  end_date: string;
+  timezone?: string;
+  sharedWithCircles?: string[];
+}
+
+// What JSON.parse gives back for a cached ClientTrip: the same fields, dates as strings.
+type CachedTrip = Omit<ClientTrip, 'startDate' | 'endDate' | 'timezone' | 'sharedWithCircles'> & {
+  startDate: string;
+  endDate: string;
+  timezone?: string;
+  sharedWithCircles?: string[];
+};
+
+const parseServerTrips = (tripsData: ServerTrip[]): ClientTrip[] =>
+  tripsData.map((t) => ({
     ...t,
     id: t._id,
     startDate: new Date(t.start_date),
@@ -55,7 +75,7 @@ const parseServerTrips = (tripsData: any[]): ClientTrip[] =>
     dismissedSlots: t.dismissedSlots || []
   }));
 
-const parseCachedTrip = (t: any): ClientTrip => ({
+const parseCachedTrip = (t: CachedTrip): ClientTrip => ({
   ...t,
   startDate: new Date(t.startDate),
   endDate: new Date(t.endDate),
@@ -82,7 +102,7 @@ const buildTripBody = (t: ClientTrip) => ({
 });
 
 export const TripsProvider = ({ children }: { children: ReactNode }) => {
-  const { items: trips, setItems: setTrips, replaceItems } = useSyncedCollection<ClientTrip>({
+  const { items: trips, setItems: setTrips, replaceItems, refetchNow } = useSyncedCollection<ClientTrip, ServerTrip, CachedTrip>({
     storageKey: '@trips',
     apiPath: '/api/trips',
     entityLabel: 'trip',
@@ -99,9 +119,10 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
     // forever looking created, even though the server never has it (and every refetch would
     // just silently drop it again, with no explanation shown to the user).
     onCreateRejected: (item, _status, body) => {
-      if (body?.error !== 'TRIP_LIMIT_REACHED') return;
+      const rejection = body as { error?: string; limit?: number; periodEnd?: string } | null;
+      if (rejection?.error !== 'TRIP_LIMIT_REACHED') return;
       replaceItems(prev => prev.filter(t => t.id !== item.id));
-      Alert.alert('Trip limit reached', formatTripLimitMessage(body.limit, body.periodEnd));
+      Alert.alert('Trip limit reached', formatTripLimitMessage(rejection.limit, rejection.periodEnd));
     }
   });
 
@@ -123,7 +144,7 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <TripsContext.Provider value={{ trips, setTrips, toggleDismissedSlot }}>
+    <TripsContext.Provider value={{ trips, setTrips, toggleDismissedSlot, refreshTrips: refetchNow }}>
       {children}
     </TripsContext.Provider>
   );

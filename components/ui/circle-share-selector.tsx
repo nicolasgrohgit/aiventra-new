@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { DEFAULT_CIRCLES } from '@/lib/contacts';
+import { useCircles } from '@/hooks/useCircles';
 
 interface CircleShareSelectorProps {
   selected: string[];
@@ -12,15 +12,16 @@ interface CircleShareSelectorProps {
 // Multi-select circle picker used for both "share this trip" (trips.tsx) and "share my
 // homebase" (profile.tsx) — same bubble-toggle pattern as the app's other multi-selects
 // (see components/ui/categorized-picker.tsx), but flat rather than categorized, since
-// DEFAULT_CIRCLES isn't grouped. Empty selection = fully private, the default everywhere
-// this is used.
+// circles aren't grouped. Offers the built-in circles plus the user's own while Premium
+// (hooks/useCircles.ts). Empty selection = fully private, the default everywhere this is used.
 export function CircleShareSelector({ selected, onToggle, label = 'Share with', helperText }: CircleShareSelectorProps) {
+  const { circles } = useCircles();
   return (
     <View style={{ marginBottom: 24 }}>
       <Text style={styles.label}>{label}</Text>
       {helperText && <Text style={styles.helperText}>{helperText}</Text>}
       <View style={styles.bubblesContainer}>
-        {DEFAULT_CIRCLES.map(circle => {
+        {circles.map(circle => {
           const active = selected.includes(circle);
           return (
             <TouchableOpacity
@@ -34,7 +35,7 @@ export function CircleShareSelector({ selected, onToggle, label = 'Share with', 
           );
         })}
       </View>
-      {selected.length === 0 && (
+      {!selected.some(c => circles.includes(c)) && (
         <Text style={styles.privateNote}>🔒 Private — not shared with anyone yet.</Text>
       )}
     </View>

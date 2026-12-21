@@ -1,5 +1,5 @@
 import React, { createContext, useContext, ReactNode } from 'react';
-import { MOCK_CONTACTS } from '@/lib/contacts';
+import { MOCK_CONTACTS, type Contact } from '@/lib/contacts';
 import { useSyncedCollection } from './useSyncedCollection';
 
 // Step 3 of the useAuth.tsx split (see docs/useauth-split-plan.md): contacts, extracted
@@ -12,20 +12,15 @@ import { useSyncedCollection } from './useSyncedCollection';
 
 // The normalized shape every contact is in once it's passed through parseServerContacts —
 // what app screens actually work with, as opposed to the raw server document.
-// `[key: string]: any` because parseServerContacts spreads the raw server object first
-// (`...c`) before overriding the fields below, so a few server-only fields (e.g.
-// `contact_user_id`, used directly by trips.tsx's eligibleContacts filter) ride along
-// unmodeled.
-export interface ClientContact {
-  id: string;
+// parseServerContacts spreads the raw server object first (`...c`), so the server's own
+// snake_case fields ride along too — the ones screens read are declared below.
+export interface ClientContact extends Contact {
   _id?: string;
-  name: string;
-  email?: string;
-  isAppUser: boolean;
-  circleTags: string[];
-  avatarUrl?: string;
   contactUserId?: string;
-  [key: string]: any;
+  // Server fields carried through from the raw document.
+  contact_user_id?: string;
+  circle_tags?: string[];
+  avatar_url?: string;
 }
 
 interface ContactsContextType {
@@ -47,8 +42,19 @@ const ContactsContext = createContext<ContactsContextType>({
 
 export const useContacts = () => useContext(ContactsContext);
 
-const parseServerContacts = (contactsData: any[]): ClientContact[] =>
-  contactsData.map((c: any) => ({
+// A contact document as GET /api/contacts returns it (models/Contact.ts).
+interface ServerContact {
+  _id: string;
+  name: string;
+  email?: string;
+  contact_user_id?: string;
+  circle_tags?: string[];
+  avatar_url?: string;
+  createdAt?: string;
+}
+
+const parseServerContacts = (contactsData: ServerContact[]): ClientContact[] =>
+  contactsData.map((c) => ({
     ...c,
     id: c._id,
     name: c.name,
@@ -57,7 +63,7 @@ const parseServerContacts = (contactsData: any[]): ClientContact[] =>
     avatarUrl: c.avatar_url || `https://i.pravatar.cc/150?u=${c.name}`
   }));
 
-const parseCachedContact = (c: any): ClientContact => c;
+const parseCachedContact = (c: ClientContact): ClientContact => c;
 
 // The exact set of seeded demo-contact ids (lib/contacts.ts's MOCK_CONTACTS) — used below to
 // tell a mock contact apart from a real MongoDB _id. A bare `id.startsWith('c')` prefix check
@@ -72,7 +78,7 @@ const contactHasChanged = (oc: ClientContact, nc: ClientContact) =>
   oc.contactUserId !== nc.contactUserId;
 
 export const ContactsProvider = ({ children }: { children: ReactNode }) => {
-  const { items: contacts, setItems: setContacts, refetchNow } = useSyncedCollection<ClientContact>({
+  const { items: contacts, setItems: setContacts, refetchNow } = useSyncedCollection<ClientContact, ServerContact, ClientContact>({
     storageKey: '@contacts',
     apiPath: '/api/contacts',
     entityLabel: 'contact',

@@ -73,4 +73,4 @@ const EventSchema = new Schema<IEvent>({
 EventSchema.index({ trip_id: 1 });
 EventSchema.index({ 'participants.user_id': 1 });
 
-export default mongoose.models.Event || mongoose.model<IEvent>('Event', EventSchema);
+export default (mongoose.models.Event as mongoose.Model<IEvent>) || mongoose.model<IEvent>('Event', EventSchema);

@@ -143,7 +143,7 @@ export async function interpretWithClaude(text: string, client: MessagesClient):
     {
       model: VIBE_MODEL,
       max_tokens: 2048,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: VIBE_SCHEMA as any } },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: VIBE_SCHEMA } },
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: text }],
     },

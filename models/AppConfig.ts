@@ -8,7 +8,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 // in-memory cache" shape will fit whatever config knob needs this treatment next.
 export interface IAppConfig extends Document {
   key: string;
-  value: any;
+  value: unknown;
 }
 
 const AppConfigSchema = new Schema<IAppConfig>({
@@ -16,4 +16,4 @@ const AppConfigSchema = new Schema<IAppConfig>({
   value: { type: Schema.Types.Mixed, required: true }
 }, { timestamps: true });
 
-export default mongoose.models.AppConfig || mongoose.model<IAppConfig>('AppConfig', AppConfigSchema);
+export default (mongoose.models.AppConfig as mongoose.Model<IAppConfig>) || mongoose.model<IAppConfig>('AppConfig', AppConfigSchema);

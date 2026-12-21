@@ -67,8 +67,8 @@ but gets there for the right reason, which matters because it changes what "free
   differentiator — this is expensive to compute and valuable, unlike a Google Places call),
   proactive alerts (push notification when an event you'd match with lands inside a trip
   window — the Metallica-in-Paris case), priority/expanded search radius, and first access
-  to Strava/Visorando route integration once built, and custom connection circles beyond the
-  three defaults (roadmap, 2026-12-20). This is a "pay for the app to work
+  to Strava/Visorando route integration once built, and up to 5 custom connection circles beyond the
+  three defaults (shipping in 0.0.47; hidden and inactive while Premium has lapsed). This is a "pay for the app to work
   harder for you," not "pay to unlock a room," framing.
 - **Affiliate/commission revenue is the second, independent stream — not a subscription
   substitute — and it should be available to free *and* paying users.** When Odys shows a

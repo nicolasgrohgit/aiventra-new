@@ -82,6 +82,9 @@ Recommendation scoring itself moved server-side a while back (see `POST /api/rec
 - `lib/google-places-client.ts` — real Google Places API (New) integration; inert (returns `[]`, no throw) until `GOOGLE_PLACES_API_KEY` is set, so `lib/places-population.ts`'s synthetic fallback takes over.
 - `lib/google-places-types.ts` — the taxonomy-tag ↔ Google Places type mapping table used by the client above.
 - `lib/contacts.ts` — mock contacts + circle-tag ("Family and Friends", "Relatives", "Work") filtering used by the Circles tab.
+- `lib/circles.ts` — circle rules: the three built-in circles, Premium custom circles (max 5, name checks, rename/delete helpers), and `withoutInactiveCircles`, which server.ts applies wherever visibility is decided so a lapsed user's own circles stop sharing.
+- `lib/user-types.ts` — the client-side `AppUser` shape `hooks/useAuth.tsx` holds.
+- `lib/errors.ts` — `errorMessage`/`errorField` for reading a caught `unknown` safely (use instead of `catch (e: any)`).
 - `lib/weather.ts` — Open-Meteo client (no API key required), WMO weather-code → description/emoji mapping.
 - `lib/geocoding.ts` — city search/validation via Open-Meteo's geocoding API, used to catch destination/homebase typos.
 - `lib/hotel-geocoding.ts` — free-form address/venue geocoding (e.g. a hotel) via Nominatim/OpenStreetMap.

@@ -1,5 +1,8 @@
 import { DateTime } from 'luxon';
 
+// A Mongo filter / pipeline-stage object, built here and handed to Mongoose in server.ts.
+export type MongoQuery = Record<string, unknown>;
+
 // Server-side only (uses Mongo aggregation shapes) but kept pure/DB-free so it's directly
 // unit-testable — see lib/place-matching.test.ts. Shared by both the solo recommendation
 // endpoint (POST /api/recommendations) and the blind joint-matching endpoint
@@ -49,7 +52,7 @@ export function isMealWindow(startTime: Date, timezone: string, mealPrefs: MealT
   return isLunch || isDinner;
 }
 
-export function flattenPreferenceTags(preferences: any): string[] {
+export function flattenPreferenceTags(preferences: { foodGenres?: string[]; activityGenres?: string[]; eventGenres?: string[] } | null | undefined): string[] {
   if (!preferences) return [];
   return [
     ...(preferences.foodGenres || []),
@@ -80,7 +83,7 @@ export function cityNeedle(city: string): string {
  * activities/events/cafes. Same rule used client-side for the old mock data, now the single
  * server-side source of truth.
  */
-export function buildCategoryFilter(mealWindow: boolean, durationMinutes: number): any {
+export function buildCategoryFilter(mealWindow: boolean, durationMinutes: number): MongoQuery {
   if (mealWindow && durationMinutes <= 120) {
     return { category: 'Restaurant', genre: { $ne: 'Cafes' } };
   }
@@ -138,7 +141,7 @@ export function buildCityDurationQuery(
   city: string,
   durationMinutes: number,
   mealWindow: boolean
-): any {
+): MongoQuery {
   // Substring, not exact-anchored: city strings aren't consistent across the app — a trip
   // destination is typically "Amsterdam, Netherlands" (picked from geocoding autocomplete),
   // while the Home tab's reverse-geocoded current location is a bare "Amsterdam". An anchored
@@ -161,7 +164,7 @@ export function buildCityDurationMatchStage(
   durationMinutes: number,
   mealWindow: boolean,
   maxDistanceKm: number = DEFAULT_MAX_DISTANCE_KM
-): any {
+): MongoQuery {
   return {
     ...buildCityDurationQuery(city, durationMinutes, mealWindow),
     distanceKm: { $lte: maxDistanceKm }
@@ -217,10 +220,10 @@ export function resolveAnchorForDate(baseLocations: BaseLocation[], date: Date):
  * regardless of distanceMultiplier (which only scales the *output* distanceField) — easy to
  * get backwards, so spelled out here rather than left implicit.
  */
-export function buildGeoNearStage(anchor: GeoPoint, maxDistanceKm: number, query: any): any {
+export function buildGeoNearStage(anchor: GeoPoint, maxDistanceKm: number, query: MongoQuery) {
   return {
     $geoNear: {
-      near: { type: 'Point', coordinates: [anchor.lng, anchor.lat] },
+      near: { type: 'Point' as const, coordinates: [anchor.lng, anchor.lat] as [number, number] },
       distanceField: 'distanceKm',
       maxDistance: maxDistanceKm * 1000,
       distanceMultiplier: 0.001,

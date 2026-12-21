@@ -98,7 +98,9 @@ export const VIBE_PRESETS: VibePreset[] = [
     // because guided-tour takers overwhelmingly skew toward "here to see the culture," not
     // toward Tours & Excursions' other, more logistics-flavored leaves (Boat/Bus).
     key: 'culture', label: 'Culture & Museums', emoji: '🏛', color: '#A855F7',
-    tags: ['Museums', 'Monuments', 'Galleries', 'Exhibitions', 'Walking Tours'],
+    // Galleries lives under Arts & Theater; here it's one tap deeper, in the Arts & Culture
+    // sub-circle (lib/onboarding-taste.ts), so it isn't repeated at the top level (2026-12-21).
+    tags: ['Museums', 'Monuments', 'Exhibitions', 'Walking Tours'],
   },
   {
     // The entire real Live Music group (Concerts/Festivals/DJ Sets) is the closest possible
@@ -127,20 +129,23 @@ export const VIBE_PRESETS: VibePreset[] = [
     // one) — the cross-taxonomy tag that makes this bundle span food + activity, same
     // mechanism as Foodie's Local Markets/Festivals reaching into activity/event.
     key: 'chill', label: 'Chill & Relax', emoji: '😌', color: '#38BDF8',
-    tags: ['Spas', 'Parks', 'Scenic Drives', 'Cafes'],
+    // Scenic Drives dropped 2026-12-21: it stays under Outdoors and Scenic. Parks stays in both
+    // Outdoors and here on purpose.
+    tags: ['Spas', 'Parks', 'Cafes'],
   },
   {
     // `Local Markets` (activity taxonomy) and `Markets` (event taxonomy) are two distinct
     // real leaves that both belong here — worth calling out since they look like duplicates
-    // but aren't. Parades/Exhibitions round out the "browsing a market/fair" occasion.
+    // but aren't. Parades rounds out the "browsing a market/fair" occasion. (Exhibitions moved
+    // out 2026-12-21: it isn't shopping, and Culture has it.)
     key: 'shopping', label: 'Shopping & Markets', emoji: '🛍', color: '#14B8A6',
-    tags: ['Local Markets', 'Markets', 'Parades', 'Exhibitions'],
+    tags: ['Local Markets', 'Markets', 'Parades'],
   },
   {
     // Attractions & Sights' Viewpoints plus the two other activity leaves whose whole point
-    // is "look at something scenic" (Scenic Drives, Boat Cruises) and Monuments, which is as
-    // much a view-from/photograph-of occasion as a history one.
+    // is "look at something scenic" (Scenic Drives, Boat Cruises). Monuments moved out
+    // 2026-12-21 so it isn't repeated; Culture has it.
     key: 'scenic', label: 'Scenic & Views', emoji: '🌄', color: '#6366F1',
-    tags: ['Viewpoints', 'Scenic Drives', 'Boat Cruises', 'Monuments'],
+    tags: ['Viewpoints', 'Scenic Drives', 'Boat Cruises'],
   },
 ];

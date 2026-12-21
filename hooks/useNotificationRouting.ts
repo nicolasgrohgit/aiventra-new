@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { routeForNotification } from '@/lib/notification-routes';
 
 // Opens the screen a tapped notification points at (lib/notification-routes.ts) — both server
@@ -24,14 +24,14 @@ export function useNotificationRouting(enabled: boolean) {
           shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false,
         }),
       });
-      const open = (response: any) => {
+      const open = (response: import('expo-notifications').NotificationResponse) => {
         const id = response?.notification?.request?.identifier;
         if (id) {
           if (handled.current.has(id)) return;
           handled.current.add(id);
         }
         const route = routeForNotification(response?.notification?.request?.content?.data);
-        if (route) router.push(route as any);
+        if (route) router.push(route as Href);
       };
       const last = await Notifications.getLastNotificationResponseAsync().catch(() => null);
       if (cancelled) return;

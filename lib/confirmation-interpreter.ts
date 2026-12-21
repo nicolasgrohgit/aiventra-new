@@ -69,7 +69,7 @@ export async function interpretConfirmationWithClaude(text: string, client: Mess
     {
       model: CONFIRMATION_MODEL,
       max_tokens: 2048,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: CONFIRMATION_SCHEMA as any } },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: CONFIRMATION_SCHEMA } },
       system: `${SYSTEM_PROMPT}\nToday is ${now.toISOString().slice(0, 10)}.`,
       messages: [{ role: 'user', content: text }],
     },

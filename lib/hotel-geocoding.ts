@@ -60,7 +60,7 @@ export async function searchHotelLocation(query: string, cityCenter?: GeoBiasPoi
   const data = await res.json();
 
   if (!Array.isArray(data)) return [];
-  return data.map((r: any) => ({
+  return data.map((r: { display_name: string; lat: string; lon: string }) => ({
     label: r.display_name,
     latitude: parseFloat(r.lat),
     longitude: parseFloat(r.lon)

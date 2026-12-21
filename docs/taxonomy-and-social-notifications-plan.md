@@ -1,5 +1,22 @@
 # Taste taxonomy depth, profile/onboarding unification, and two notification gaps
 
+> **Status, 2026-12-21:** all seven items have shipped (item 2 in 0.0.47).
+> - **1. Cuisine depth:** shipped in a different shape. Foodie's circles are now the 9 cuisines
+>   themselves (one tap each). The Asian/European/Americas sub-circles proposed below were tried
+>   and removed after testing (see CHANGELOG, "Foodie shows the 9 cuisine types and nothing else").
+> - **2. Repeated tags:** resolved in 0.0.47 with option (c), case by case. Foodie's change had
+>   already removed Festivals, Local Markets and Cafes; 0.0.47 removed Galleries (Culture top
+>   level), Exhibitions (Shopping), Monuments (Scenic) and Scenic Drives (Chill). Kept on purpose:
+>   Parks (Outdoors, Chill) and Scenic Drives (Outdoors, Scenic).
+> - **3. Profile editor:** `components/profile/categorized-selection-modal.tsx` was rewritten in
+>   place as the drill-down/collapse editor on the same `tapNode` engine, with "‹ Back to circle
+>   view". Profile also has "Launch vibe circles again" (0.0.46/0.0.47).
+> - **4. Home-city sharing in onboarding:** shipped, with "Skip for now".
+> - **5. Back in onboarding:** shipped ("‹ Back" on every step; inside the circles it steps out
+>   one level first).
+> - **6. Circles-tab badge:** shipped, poll-based (45 s, plus on app foreground).
+> - **7. "Invited by" on invite cards:** shipped (server populates `created_by`).
+
 Not attempted this pass — proposals only, per direct instruction. Seven related items
 reported live while testing: three about how the "Pick your vibe" taxonomy and the Profile
 preference editor represent taste data, and four narrower gaps (home-city sharing buried in
