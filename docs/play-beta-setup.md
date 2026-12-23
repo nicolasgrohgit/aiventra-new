@@ -5,7 +5,7 @@ Cloud Console, RevenueCat) — no CLI/API for most of these. Do them in order: e
 depends on the one before. Console menus move around; if a path below doesn't match exactly,
 search the console for the bold term.
 
-Package name everywhere: `com.nicolas.groh.Odysai`.
+Package name everywhere: `odys.ai`.
 
 ## Automated path
 
@@ -51,9 +51,10 @@ than the EAS-signed APKs. Without registering it, Google Sign-In fails on Play i
 1. Play Console → **Test and release → App integrity → App signing** → copy the **App
    signing key certificate SHA-1**.
 2. Google Cloud Console → APIs & Services → **Credentials** → Create credentials → OAuth
-   client ID → **Android**, package `com.nicolas.groh.Odysai`, paste that SHA-1. (A new client
-   alongside the existing one — each Android client holds one package+SHA-1 pair. Keep the
-   EAS one for sideloaded APKs.)
+   client ID → **Android**, package `odys.ai`, paste that SHA-1. Each Android client holds
+   one package+SHA-1 pair, so `odys.ai` has two: Play signing key `68:29:33:CF:…:9C:2B` (read from the Play-installed APK with `apksigner verify --print-certs` — not `81:1F:…`, which was copied from the wrong line in Play Console)
+   (Play installs) and EAS upload key `E3:A3:13:24:…:87:C9` (sideloaded APKs — the EAS key
+   was moved over from the old `com.nicolas.groh.Odysai` package, which Play had registered).
 3. No app change needed — the app still uses the existing *Web* client ID.
 
 ## 3. Service account (shared by RevenueCat and `eas submit`)
@@ -67,6 +68,7 @@ than the EAS-signed APKs. Without registering it, Google Sign-In fails on Play i
    - View app information and download bulk reports
    - View financial data, orders, and cancellation survey responses
    - Manage orders and subscriptions
+   - Manage store presence (the `play` phase creates the subscription and its prices)
    - Release apps to testing tracks (for `eas submit`)
 4. Save the JSON as `secrets/play-service-account.json` in this repo (gitignored — used by
    `eas submit`), and upload the same file to RevenueCat in step 5.
@@ -89,7 +91,7 @@ whole lifecycle — renew, grace, expire — can be tested in an afternoon.
 
 ## 5. RevenueCat
 
-1. Project → **Apps** → add a **Play Store** app, package `com.nicolas.groh.Odysai`, upload the
+1. Project → **Apps** → add a **Play Store** app, package `odys.ai`, upload the
    service-account JSON. RevenueCat can take up to ~36h to show the credentials as valid —
    that's Google-side propagation, not a mistake.
 2. Same app → **Google developer notifications** → connect, pick/create the Pub/Sub topic →

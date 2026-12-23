@@ -98,8 +98,9 @@ takes the cautious side except where noted.
 ## Related console sections
 
 - **Ads:** the app contains no ads.
-- **App access:** all functionality is behind sign-in. Give the reviewer an email address to
-  type on the login screen (no password exists) — any address creates an account.
+- **App access:** all functionality is behind Google Sign-In (the only way in since 0.0.45).
+  Give the reviewer a dedicated test Google account (email + password) and say any Google
+  account also works; a first sign-in creates the account and goes through onboarding.
 - **Content rating / target audience:** not directed at children; the privacy policy states a
   minimum age of 16.
 - **Permissions declared by the build:** calendar (read/write), location (foreground),

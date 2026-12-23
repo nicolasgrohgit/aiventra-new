@@ -14,7 +14,8 @@
         "EXPO_PUBLIC_API_URL": "https://odysai-server-891816307412.us-central1.run.app",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "891816307412-1aor2at50vpaj9e4ibp0qehdqupq677c.apps.googleusercontent.com",
         "SENTRY_ALLOW_FAILURE": "true",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://3c6ffad0a0662593beb41c69ad5e9cee@o4512633204047872.ingest.de.sentry.io/4512633220235344"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://3c6ffad0a0662593beb41c69ad5e9cee@o4512633204047872.ingest.de.sentry.io/4512633220235344",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_mvIFPIeAGSZbGGpJLPwAouzoBmt"
       }
     },
     "production": {

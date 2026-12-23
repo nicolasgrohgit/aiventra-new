@@ -161,12 +161,11 @@ app.use(pinoHttp({
   customProps: (req) => ({ userId: (req as AuthedRequest).userId })
 }));
 
-// Initialize MongoDB connection. Deliberately not awaited before app.listen() below (see
-// requireDatabaseReady, registered after the /health route further down): awaiting here would
-// make the *first* request after every Cloud Run cold start block for the full 30-40s a fresh
-// connection to the self-hosted Mongo VM takes, instead of getting an immediate, honest signal.
+// Initialize MongoDB connection. Deliberately not awaited before app.listen() below, so the
+// startup probe and /health answer at once; requireDatabaseReady (registered after /health
+// further down) makes the other routes wait for it instead.
 let dbConnectionReady = false;
-connectToDatabase()
+const dbConnection = connectToDatabase()
   .then(() => {
     dbConnectionReady = true;
     logger.info('Connected to MongoDB database successfully.');
@@ -174,15 +173,20 @@ connectToDatabase()
   .catch((err) => logger.error({ err }, 'MongoDB connection error'));
 
 // Cold-start gate: Mongoose's `bufferCommands: false` (lib/mongodb.ts) makes any query issued
-// before the connection above actually resolves throw, which every route's own try/catch was
-// turning into an opaque, misleading `{ error: 'Internal server error' }` 500 — indistinguishable
-// from a real bug. This middleware short-circuits that same connecting-but-not-yet-ready window
-// with a clear, retryable 503 + Retry-After instead, before any route's DB query gets the
-// chance to throw. Applied via app.use() *after* the /health route below so liveness/startup
-// probes are never gated on Mongo, and before every other route so they all inherit it without
-// each needing its own check. Once dbConnectionReady flips true this is a single boolean read
-// per request — no behavior change at all in steady state.
-function requireDatabaseReady(_req: express.Request, res: express.Response, next: express.NextFunction) {
+// before the connection above resolves throw, which every route would turn into an opaque 500.
+// A request that arrives in that window waits for the connection, up to DB_READY_WAIT_MS, so
+// the user who woke the instance (e.g. the first sign-in of the morning, landing ~0.1s before
+// Mongo connected) just sees a slightly slower response instead of an error. Only if the
+// connection is still not up after the wait does it answer a retryable 503 + Retry-After.
+// Registered after the /health route so startup probes are never gated on Mongo. Once
+// dbConnectionReady is true this is a single boolean read per request.
+const DB_READY_WAIT_MS = 15_000;
+async function requireDatabaseReady(_req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!dbConnectionReady) {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([dbConnection, new Promise((resolve) => { timer = setTimeout(resolve, DB_READY_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
   if (dbConnectionReady) {
     return next();
   }

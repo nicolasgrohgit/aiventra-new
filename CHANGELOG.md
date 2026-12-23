@@ -6,6 +6,35 @@ this is still pre-release/beta.
 
 ## [Unreleased]
 
+## [0.0.48] - 2026-12-23
+### Added
+- **Premium can be bought in the app (Play builds).** The RevenueCat Android SDK key is now in
+  `eas.json`, so the paywall loads the `premium` subscription from Google Play: $2.99/month
+  (Play plan `1`) or $19.99/year (plan `2`). RevenueCat is fully set up: Play app, service-account
+  credentials, products `premium:1`/`premium:2`, the `premium` entitlement, the default offering
+  with Monthly/Annual packages, the webhook to the server, and Play real-time notifications.
+
+### Changed
+- **Android package name is now `odys.ai`** (was `com.nicolas.groh.Odysai`), to match the Play
+  Console app before anything is published. Builds with the new name install as a separate app:
+  testers uninstall the old beta once. iOS bundle ID unchanged. `odys.ai` is signed with the same
+  EAS upload key as before (`E3:A3:13:24:…`), which Play had registered from the first upload.
+
+### Fixed
+- **First sign-in after a quiet period failed with "Server is starting up".** When Cloud Run had
+  scaled to zero, the request that woke it arrived about 0.1 s before the database connection was
+  ready and got a 503. Requests in that window now wait for the connection (up to 15 s) and then
+  go through; the 503 is only returned if the database is still not up after that.
+- **Google Sign-In on the Play install (`DEVELOPER_ERROR`).** The Android OAuth client for Play
+  had been given a SHA-1 copied from the wrong line in Play Console. The right one,
+  `68:29:33:CF:…:9C:2B`, was read from the Play-installed app itself; no app change.
+- `npm run setup-billing`:
+  - a Play "subscription not found" reply was read as "app not found";
+  - the base-plan IDs now match the hand-made plans `1`/`2`;
+  - the subscription listing gained a fourth benefit (custom circles);
+  - the service account now gets Pub/Sub Admin (needed by RevenueCat's "Connect to Google") and
+    the docs list the missing "Manage store presence" Play permission.
+
 ## [0.0.47] - 2026-12-21
 ### Added
 - **Circles of your own (Premium).** Circles now has a "+ New circle" chip. Premium users can

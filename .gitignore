@@ -46,9 +46,12 @@ app-example
 # local EAS build artifacts
 *.apk
 public/*.apk
+*.aab
 
 # personal Claude Code skills (not shared)
 .claude/skills/
 
 # Play Console service-account key for `eas submit` (see docs/play-beta-setup.md)
 secrets/
+credentials.json
+credentials/

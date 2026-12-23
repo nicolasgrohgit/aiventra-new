@@ -48,9 +48,11 @@ const WEBHOOK_SECRET_NAME = 'REVENUECAT_WEBHOOK_SECRET';
 // Must match lib/revenuecat-events.ts (PREMIUM_ENTITLEMENT_ID) and the prices in
 // components/subscription/plan-comparison.tsx / docs/monetization-strategy.md.
 const SUBSCRIPTION_ID = 'premium';
+// Play base-plan IDs were created by hand in Play Console as "1" (monthly) and "2" (annual);
+// they can't be renamed, so RevenueCat's products are premium:1 and premium:2.
 const BASE_PLANS = [
-  { id: 'monthly', period: 'P1M', usd: { units: '2', nanos: 990_000_000 }, rcPackage: '$rc_monthly', label: 'Monthly' },
-  { id: 'annual', period: 'P1Y', usd: { units: '19', nanos: 990_000_000 }, rcPackage: '$rc_annual', label: 'Annual' },
+  { id: '1', period: 'P1M', usd: { units: '2', nanos: 990_000_000 }, rcPackage: '$rc_monthly', label: 'Monthly' },
+  { id: '2', period: 'P1Y', usd: { units: '19', nanos: 990_000_000 }, rcPackage: '$rc_annual', label: 'Annual' },
 ] as const;
 
 const args = process.argv.slice(2);
@@ -125,7 +127,9 @@ async function phaseGcp() {
   }
   // What RevenueCat asks for so it can set up and monitor Play real-time developer
   // notifications (https://www.revenuecat.com/docs/creating-play-service-credentials).
-  for (const role of ['roles/pubsub.editor', 'roles/monitoring.viewer']) {
+  // pubsub.admin, not editor: RevenueCat's "Connect to Google" grants Google Play publish rights
+  // on the topic it creates, which needs setIamPolicy.
+  for (const role of ['roles/pubsub.admin', 'roles/monitoring.viewer']) {
     gcloud(['projects', 'add-iam-policy-binding', project, '--member', `serviceAccount:${saEmail}`, '--role', role, '--condition', 'None', '--quiet'], { mutating: true });
   }
 
@@ -190,7 +194,7 @@ async function phaseGcp() {
         '  Policy Administrator role on the organization. Then re-run: npm run setup-billing gcp'
     );
   }
-  log(`\n✓ gcp done. HUMAN STEP: Play Console → Users and permissions → Invite new users →\n  ${saEmail}\n  App permissions for ${PACKAGE_NAME}: View app information, View financial data, Manage orders\n  and subscriptions, Release apps to testing tracks. Then: npm run setup-billing play`);
+  log(`\n✓ gcp done. HUMAN STEP: Play Console → Users and permissions → Invite new users →\n  ${saEmail}\n  App permissions for ${PACKAGE_NAME}: View app information, View financial data, Manage orders\n  and subscriptions, Manage store presence (needed to create the subscription), Release apps to testing tracks. Then: npm run setup-billing play`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -224,7 +228,7 @@ function playError(what: string, r: { status: number; json: any }): Error {
         '  invite can take a while to propagate — retry later if you just did it.'
     );
   }
-  if (r.status === 404 && /package/i.test(message)) {
+  if (r.status === 404 && /package/i.test(message) && !/subscription not found/i.test(message)) {
     return new Blocked(`${what}: Play doesn't know ${PACKAGE_NAME} yet — upload the first AAB to Internal testing first.`);
   }
   return new Error(`${what} failed (${r.status}): ${message}`);
@@ -238,7 +242,7 @@ function subscriptionBody(basePlans: unknown[]) {
       {
         languageCode: 'en-US',
         title: 'Odys.ai Premium',
-        benefits: ['Unlimited scheduled trips', 'Unlimited joint-matching invites', 'Proactive event alerts'],
+        benefits: ['Unlimited scheduled trips', 'Unlimited joint-matching invites', 'Proactive event alerts', 'Up to 5 circles of your own'],
         description: 'Unlimited trips and invites, proactive alerts, and a wider recommendation radius.',
       },
     ],
@@ -292,7 +296,11 @@ async function phasePlay() {
   let existing = await playFetch(token, 'GET', `${PLAY_API}/subscriptions/${SUBSCRIPTION_ID}`);
   if (existing.status !== 200 && existing.status !== 404) throw playError('Reading the subscription', existing);
   // A 404 here is either "no such subscription" (fine, create it) or "no such app".
-  if (existing.status === 404 && /package/i.test(existing.json?.error?.message || '')) throw playError('Reading the subscription', existing);
+  // Play's "no such subscription" message also names the package, so match it explicitly.
+  const missingMessage = existing.json?.error?.message || '';
+  if (existing.status === 404 && /package/i.test(missingMessage) && !/subscription not found/i.test(missingMessage)) {
+    throw playError('Reading the subscription', existing);
+  }
 
   if (existing.status === 404) {
     const basePlans: unknown[] = [];
