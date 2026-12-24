@@ -31,6 +31,7 @@ import Suggestion from './models/Suggestion';
 import TripCreationEvent from './models/TripCreationEvent';
 import AccountDeletionRequest from './models/AccountDeletionRequest';
 import { ensurePlacesForCity, refreshNearbyPlacesLive } from './lib/places-population';
+import { fetchFreshPhotoRef } from './lib/google-places-client';
 import { getTripQuotaForUser, isPremiumEntitled, getMonthlyTripCap, setMonthlyTripCap, getCurrentMonthBoundaries } from './lib/trip-quota';
 import { summarizeSubscriptions, parseTripCap, MAX_MONTHLY_TRIP_CAP } from './lib/subscription';
 import { DEFAULT_CIRCLES, type CircleOwner, circleNameError, normalizeCircleName, renameInList, withoutInactiveCircles } from './lib/circles';
@@ -1969,10 +1970,30 @@ app.get('/api/places/:id/photo', async (req: AuthedRequest, res: express.Respons
     // maxWidthPx=480 is plenty for a card thumbnail (rendered well under 100px in trips.tsx/
     // recommendation.tsx) while keeping the proxied payload small — Places API bills/sizes by
     // the requested width, not the original asset.
-    const photoUrl = `https://places.googleapis.com/v1/${place.photoRef}/media?maxWidthPx=480&key=${apiKey}`;
-    const photoRes = await fetch(photoUrl, { signal: AbortSignal.timeout(8000) });
+    const fetchPhoto = (photoRef: string) => fetch(
+      `https://places.googleapis.com/v1/${photoRef}/media?maxWidthPx=480&key=${apiKey}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    let photoRes = await fetchPhoto(place.photoRef);
+    // Google's photo names expire, so one stored when the place was cached (weeks ago) gets a
+    // 400/404. Look up the place's current photo once, save it, and retry.
+    if ((photoRes.status === 400 || photoRes.status === 404) && place.googlePlaceId) {
+      const freshRef = await fetchFreshPhotoRef(place.googlePlaceId);
+      if (freshRef === null) {
+        // Google confirms the place has no photo any more: drop the dead ref so it isn't looked
+        // up again and the place stops being picked as a city hero photo.
+        await Place.updateOne({ _id: place._id }, { $unset: { photoRef: 1 } });
+        req.log.info({ placeId: String(place._id) }, 'place photo ref removed (no photo at Google)');
+        return res.status(404).json({ error: 'No photo available for this place' });
+      }
+      if (freshRef && freshRef !== place.photoRef) {
+        await Place.updateOne({ _id: place._id }, { $set: { photoRef: freshRef } });
+        photoRes = await fetchPhoto(freshRef);
+        req.log.info({ placeId: String(place._id), ok: photoRes.ok }, 'place photo ref refreshed');
+      }
+    }
     if (!photoRes.ok || !photoRes.body) {
-      req.log.warn({ status: photoRes.status }, 'place photo fetch from Google failed');
+      req.log.warn({ status: photoRes.status, placeId: String(place._id) }, 'place photo fetch from Google failed');
       return res.status(502).json({ error: 'Failed to fetch photo' });
     }
 

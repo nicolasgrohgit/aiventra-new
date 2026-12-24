@@ -5,6 +5,18 @@ All notable changes to Odys.ai are documented here. Format loosely follows
 this is still pre-release/beta.
 
 ## [Unreleased]
+### Fixed
+- **Trip and place photos often missing (server).** The photo proxy answered 502 for most places
+  cached before December: Google's photo names expire, and Google rejected the stored ones with
+  400. On a 400/404 the proxy now looks up the place's current photo (Place Details, `photos.name`
+  only), saves it on the Place, and retries — one extra Google call per stale place, once.
+  If Google confirms the place has no photo any more, the dead ref is removed and the proxy
+  answers 404. `lib/google-places-client.ts` → `fetchFreshPhotoRef`, with tests.
+
+### Changed
+- **Profile: Date of Birth moved up**, right after Email, above Homebase and the sharing pickers.
+- **Version History shows the real releases** — the major ones from 0.0.1 to 0.0.49 in plain
+  words — instead of two placeholder `1.0.x` entries.
 
 ## [0.0.48] - 2026-12-23
 ### Added

@@ -284,3 +284,34 @@ export async function searchNearbyPlaces(
   drafts.sort((a, b) => a.distanceKm - b.distanceKm);
   return drafts;
 }
+
+const PLACE_DETAILS_TIMEOUT_MS = 5000;
+
+/**
+ * A place's current first photo name, from Place Details. Google's photo names expire ("don't
+ * cache them"), so a photoRef stored months ago starts returning 400 from the media endpoint;
+ * the photo proxy in server.ts calls this to swap in a fresh one. Never throws. Returns:
+ * - the photo name, when Google has one;
+ * - null when Google answered that the place has no photos, or no longer knows the place id
+ *   (400/404) — the stored ref is dead for good;
+ * - undefined when it couldn't tell (no key, network error, non-2xx), so the caller keeps
+ *   what it has and may try again later.
+ */
+export async function fetchFreshPhotoRef(googlePlaceId: string): Promise<string | null | undefined> {
+  const apiKey = process.env.GOOGLE_PLACES_API_KEY;
+  if (!apiKey || !googlePlaceId) return undefined;
+  try {
+    const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(googlePlaceId)}`, {
+      headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'photos.name' },
+      signal: AbortSignal.timeout(PLACE_DETAILS_TIMEOUT_MS),
+    });
+    // 400/404: Google no longer knows this place id (ids can be retired), so no photo either.
+    if (res.status === 400 || res.status === 404) return null;
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    const name = data?.photos?.[0]?.name;
+    return typeof name === 'string' && name.length > 0 ? name : null;
+  } catch {
+    return undefined;
+  }
+}

@@ -25,28 +25,104 @@ import { describeSubscription, isPremiumEntitled } from '@/lib/subscription';
 
 export const COMMON_DIETS = ['Vegetarian', 'Vegan', 'Halal', 'Kosher', 'Gluten-Free', 'Keto', 'Nut-Free'];
 
+// Major releases only, newest first, in user-facing words. Add an entry here when a release
+// ships something users will notice; CHANGELOG.md keeps the full detail.
 export const CHANGELOG_HISTORY = [
   {
-    version: '1.0.1',
-    date: 'June 20, 2026',
-    title: 'Bug Fixes & Refinements',
+    version: '0.0.49',
+    date: 'December 2026',
+    title: 'Polish',
     changes: [
-      'Fixed real-time calendar gaps recalculation (past slots disappear dynamically).',
-      'Configured slot matching to suggest Cafes instead of heavy meals in the afternoon.',
-      'Purged adverb-heavy descriptions from all mock database entries and fallback items.',
-      'Updated user profile and onboarding subtitles to use natural, user-friendly language.',
-      'Renamed technical navigation components and fixed JSX quote escaping warnings.'
+      'Trip photos load reliably again.',
+      'Date of birth moved up with your other personal details.',
+      'This version history now lists the real releases.'
     ]
   },
   {
-    version: '1.0.0',
-    date: 'June 5, 2026',
-    title: 'Initial Release',
+    version: '0.0.48',
+    date: 'December 23, 2026',
+    title: 'Premium on Google Play',
     changes: [
-      'Basic dashboard layout with simulated authentication and user onboarding flow.',
-      'Trips tab featuring day-by-day scheduling proposals and collapsible cards.',
-      'Location and Open-Meteo weather forecasting integrations.',
-      'Device calendar access framework with fallback simulations.'
+      'Buy Premium monthly or yearly right in the app.',
+      'Faster first sign-in after a quiet period.'
+    ]
+  },
+  {
+    version: '0.0.47',
+    date: 'December 21, 2026',
+    title: 'Circles of your own',
+    changes: [
+      'Premium: up to 5 custom circles, which you can rename or delete.',
+      'Readable crash reports, so problems get fixed faster.'
+    ]
+  },
+  {
+    version: '0.0.45',
+    date: 'December 20, 2026',
+    title: 'Google sign-in and plans',
+    changes: [
+      'Sign in with Google.',
+      'Free plan with 1 trip a month; Premium is unlimited.',
+      'Redo your vibe circles from Profile.'
+    ]
+  },
+  {
+    version: '0.0.44',
+    date: 'November 29, 2026',
+    title: 'Meet up with friends',
+    changes: [
+      'Alerts when a friend will be in the same city.',
+      'See when you and a friend are both free.',
+      '"Say it" smart search.',
+      'Paste a booking confirmation to create a trip.'
+    ]
+  },
+  {
+    version: '0.0.40',
+    date: 'September 6, 2026',
+    title: 'Smarter trips',
+    changes: [
+      'Trips spotted from flights and hotels in your calendar.',
+      'Suggestion form on Profile.'
+    ]
+  },
+  {
+    version: '0.0.39',
+    date: 'September 3, 2026',
+    title: 'Better onboarding',
+    changes: [
+      'Cuisine-level tastes.',
+      'Share your home city.',
+      'Badge for pending friend requests.'
+    ]
+  },
+  {
+    version: '0.0.32',
+    date: 'August 26, 2026',
+    title: 'A real look',
+    changes: [
+      'New app icon.',
+      'Profile pictures.',
+      'City photos on trip cards.',
+      'Tap a suggestion to navigate there.'
+    ]
+  },
+  {
+    version: '0.0.21',
+    date: 'August 20, 2026',
+    title: 'Pick your vibe',
+    changes: [
+      'Vibe circle onboarding.',
+      'Evening slots suggest an activity and a dinner.',
+      'Suggestions near your hotel.'
+    ]
+  },
+  {
+    version: '0.0.1',
+    date: 'August 18, 2026',
+    title: 'First beta',
+    changes: [
+      'Trips, free time found around your calendar, nearby suggestions, weather and circles.'
     ]
   }
 ];
@@ -388,6 +464,9 @@ export default function ProfileScreen() {
                ignores email changes — see USER_UPDATABLE_FIELDS in server.ts). */}
            <TextInput style={[styles.input, { opacity: 0.6 }]} value={email} editable={false} placeholderTextColor="#64748B" />
 
+           <Text style={styles.inputLabel}>Date of Birth</Text>
+           <NativeDatePicker value={dob} onChange={setDob} mode="date" format="date" />
+
            <Text style={styles.inputLabel}>Homebase (City)</Text>
            <View style={{ marginBottom: 20 }}>
              <TextInput
@@ -435,8 +514,6 @@ export default function ProfileScreen() {
              onToggle={toggleFreeTimeCircle}
            />
 
-           <Text style={styles.inputLabel}>Date of Birth</Text>
-           <NativeDatePicker value={dob} onChange={setDob} mode="date" format="date" />
         </View>
 
         <View style={styles.engineConfigCard}>

@@ -1,6 +1,6 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchGooglePlacesForCity } from './google-places-client';
+import { fetchFreshPhotoRef, fetchGooglePlacesForCity } from './google-places-client';
 
 // No live network calls in this suite — global.fetch is stubbed per test and restored
 // afterward, same reasoning as any other external-dependency test in this project.
@@ -140,5 +140,47 @@ describe('fetchGooglePlacesForCity — propagates real API failures', () => {
     process.env.GOOGLE_PLACES_API_KEY = 'test-key';
     stubFetch({ ok: false, status: 403, text: async () => 'Forbidden' });
     await assert.rejects(() => fetchGooglePlacesForCity('Paris, France', 'Restaurant'));
+  });
+});
+
+describe('fetchFreshPhotoRef', () => {
+  test('returns the first photo name from Place Details, asking only for photos.name', async () => {
+    process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+    const calls = stubFetch({ ok: true, json: async () => ({ photos: [{ name: 'places/abc/photos/new1' }, { name: 'places/abc/photos/new2' }] }) });
+    assert.equal(await fetchFreshPhotoRef('abc'), 'places/abc/photos/new1');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://places.googleapis.com/v1/places/abc');
+    assert.equal(calls[0].init.headers['X-Goog-FieldMask'], 'photos.name');
+  });
+
+  test('returns undefined (unknown) without calling Google when no key is set', async () => {
+    delete process.env.GOOGLE_PLACES_API_KEY;
+    const calls = stubFetch({ ok: true, json: async () => ({ photos: [{ name: 'x' }] }) });
+    assert.equal(await fetchFreshPhotoRef('abc'), undefined);
+    assert.equal(calls.length, 0);
+  });
+
+  test('returns null when Google answers that the place has no photos', async () => {
+    process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+    stubFetch({ ok: true, json: async () => ({}) });
+    assert.equal(await fetchFreshPhotoRef('abc'), null);
+    stubFetch({ ok: true, json: async () => ({ photos: [] }) });
+    assert.equal(await fetchFreshPhotoRef('abc'), null);
+  });
+
+  test('returns null when Google no longer knows the place id (400/404)', async () => {
+    process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+    stubFetch({ ok: false, status: 404 });
+    assert.equal(await fetchFreshPhotoRef('abc'), null);
+    stubFetch({ ok: false, status: 400 });
+    assert.equal(await fetchFreshPhotoRef('abc'), null);
+  });
+
+  test('returns undefined (unknown, never throws) when Google errors or the request fails', async () => {
+    process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+    stubFetch({ ok: false, status: 500 });
+    assert.equal(await fetchFreshPhotoRef('abc'), undefined);
+    (globalThis as any).fetch = async () => { throw new Error('network down'); };
+    assert.equal(await fetchFreshPhotoRef('abc'), undefined);
   });
 });
